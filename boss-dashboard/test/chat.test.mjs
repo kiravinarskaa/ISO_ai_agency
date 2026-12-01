@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answerFromTasks, normalizeChatText } from "../chat.mjs";
+import { answerFromTasks, normalizeChatText, sanitizeChatCitations } from "../chat.mjs";
 
 const env = {
   OLLAMA_BASE_URL: "https://ollama.example.test/v1",
@@ -10,6 +10,14 @@ const env = {
 
 test("normalizes user-entered Unicode and multiline chat without rewriting its phrasing", () => {
   assert.equal(normalizeChatText("\uFEFFПривет\r\n  статус?\u0000 "), "Привет\n  статус?");
+});
+
+test("removes unsupported source tabs and validates row citations against supplied records", () => {
+  const answer = sanitizeChatCitations(
+    "Counts tab says 4 blocked. Task Ledger row 73 is blocked; Task Ledger row 65 is also blocked. [ProgressCounts tab]",
+    [{ source: { tab: "Task Ledger", row: 73 } }],
+  );
+  assert.equal(answer, " says 4 blocked. Task Ledger row 73 is blocked; source row unavailable is also blocked.");
 });
 
 test("asks the model to interpret multilingual free-form chat with selected task scope and recent context", async () => {

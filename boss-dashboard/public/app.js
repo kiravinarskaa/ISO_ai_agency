@@ -282,7 +282,7 @@ function renderChat(messages) {
 
 function formatChatMessage(value) {
   // Render the limited Markdown emphasis used by model answers after escaping all content.
-  return escapeHtml(value).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  return escapeHtml(value).replace(/\\?\*\\?\*([^*\n]+)\\?\*\\?\*/g, "<strong>$1</strong>");
 }
 
 function escapeHtml(value) {

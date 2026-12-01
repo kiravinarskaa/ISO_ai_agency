@@ -7,6 +7,18 @@ function field(value, limit) {
   return typeof value === "string" ? value.slice(0, limit) : "";
 }
 
+export function sanitizeChatCitations(answer, taskRows) {
+  const knownSources = new Set((Array.isArray(taskRows) ? taskRows : [])
+    .filter((task) => task.source)
+    .map((task) => `${task.source.tab.toLowerCase()}:${task.source.row}`));
+  return String(answer)
+    .replace(/\s*[[(]\s*(?:Counts|ProgressCounts)\s+tab\s*[)\]]/gi, "")
+    .replace(/\b(?:Counts|ProgressCounts)\s+tab\b/gi, "")
+    .replace(/\bEvidence\s*(?:→|->)\s*tasks\b/gi, "")
+    .replace(/\b(Task Ledger|Ledger)\s+row\s+(\d+)\b/gi, (citation, tab, row) =>
+      knownSources.has(`${tab.toLowerCase()}:${row}`) ? citation : "source row unavailable");
+}
+
 export function normalizeChatText(value) {
   if (typeof value !== "string") return "";
   return value.normalize("NFC").replace(/^\uFEFF/, "").replace(/\u0000/g, "")
@@ -116,5 +128,5 @@ export async function answerFromTasks(question, selectedEmployee, tasks, history
   const answer = payload.choices?.[0]?.message?.content;
   if (typeof answer !== "string" || !answer.trim())
     throw new Error("AI chat provider returned an empty answer.");
-  return answer.trim().slice(0, 8000);
+  return sanitizeChatCitations(answer.trim().slice(0, 8000), taskRows);
 }
