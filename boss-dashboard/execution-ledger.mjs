@@ -33,7 +33,7 @@ const DASHBOARD_STATUS = Object.freeze({
 });
 
 /** Map one validated execution-ledger row to the dashboard's task schema. */
-export function executionRowToTask(row) {
+export function executionRowToTask(row, sourceRowNumber = null) {
   if (!Array.isArray(row) || row.length < EXECUTION_LEDGER_HEADERS.length) return null;
 
   const [runId, projectId, employeeId, routine, executionStatus, artifact, , timestamp] = row;
@@ -43,6 +43,8 @@ export function executionRowToTask(row) {
   const finished = status === "Completed" || status === "Blocked";
   return {
     taskId: `workflow:${runId}:${employeeId}`,
+    runId,
+    sourceRowNumber,
     timestamp: timestamp || "",
     assignedBy: "Email intake workflow",
     employeeId,
@@ -70,6 +72,6 @@ export function executionLedgerToTasks(matrix) {
   if (!Array.isArray(matrix) || matrix.length < 2 || !Array.isArray(matrix[0])) return [];
   const header = matrix[0].slice(0, EXECUTION_LEDGER_HEADERS.length);
   if (JSON.stringify(header) !== JSON.stringify(EXECUTION_LEDGER_HEADERS)) return [];
-  return matrix.slice(1).map(executionRowToTask).filter(Boolean);
+  return matrix.slice(1).map((row, index) => executionRowToTask(row, index + 2)).filter(Boolean);
 }
 

@@ -18,7 +18,7 @@ test("asks the model to interpret multilingual free-form chat with selected task
     "По-человечески объясни, что сейчас тормозит работу?\nМожно кратко.",
     "client-manager",
     [
-      { employeeId: "client-manager", taskId: "t1", title: "Review inquiry", status: "Blocked", blockerReason: "Waiting for scope" },
+      { employeeId: "client-manager", taskId: "t1", rowNumber: 17, title: "Review inquiry", status: "Blocked", blockerReason: "Waiting for scope" },
       { employeeId: "technical-controls-analyst", taskId: "t2", title: "Other employee task", status: "Completed" },
     ],
     [{ speaker: "Boss", message: "Any updates?" }, { speaker: "client-manager", message: "No update recorded." }],
@@ -37,6 +37,9 @@ test("asks the model to interpret multilingual free-form chat with selected task
   assert.equal(request.body.messages.at(-1).content, "По-человечески объясни, что сейчас тормозит работу?\nМожно кратко.");
   assert.match(request.body.messages[0].content, /meaning from context and phrasing rather than matching English keywords/);
   assert.match(request.body.messages[0].content, /normally under 120 words/);
+  assert.match(request.body.messages[0].content, /Never invent run counts, tab names, source rows, or citations/);
+  assert.match(request.body.messages[0].content, /"source":\{"tab":"Task Ledger","row":17\}/);
+  assert.match(request.body.messages[0].content, /"Blocked":1/);
   assert.match(request.body.messages[0].content, /no tools/);
   assert.doesNotMatch(request.body.messages[0].content, /Other employee task/);
   assert.deepEqual(request.body.messages.slice(1, -1).map((message) => message.role), ["user", "assistant"]);

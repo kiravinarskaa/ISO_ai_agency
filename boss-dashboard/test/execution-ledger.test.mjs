@@ -18,6 +18,8 @@ test("execution ledger rows become dashboard tasks without exposing local artifa
 
   assert.equal(tasks.length, 2);
   assert.equal(tasks[0].taskId, "workflow:run-1:client-manager");
+  assert.equal(tasks[0].runId, "run-1");
+  assert.equal(tasks[0].sourceRowNumber, 2);
   assert.equal(tasks[0].status, "In Progress");
   assert.equal(tasks[0].resultLink, "");
   assert.equal(tasks[0].executionMode, "automatic-email");
