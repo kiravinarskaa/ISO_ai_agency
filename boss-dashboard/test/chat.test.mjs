@@ -36,6 +36,7 @@ test("asks the model to interpret multilingual free-form chat with selected task
   assert.equal(request.body.model, "test-model");
   assert.equal(request.body.messages.at(-1).content, "По-человечески объясни, что сейчас тормозит работу?\nМожно кратко.");
   assert.match(request.body.messages[0].content, /meaning from context and phrasing rather than matching English keywords/);
+  assert.match(request.body.messages[0].content, /normally under 120 words/);
   assert.match(request.body.messages[0].content, /no tools/);
   assert.doesNotMatch(request.body.messages[0].content, /Other employee task/);
   assert.deepEqual(request.body.messages.slice(1, -1).map((message) => message.role), ["user", "assistant"]);

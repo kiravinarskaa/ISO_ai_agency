@@ -275,9 +275,14 @@ function renderChat(messages) {
       (message.speaker === "project-manager" ? "Project Manager" : employeeName(message.employeeId));
     return '<div class="chat-bubble ' + (isBoss ? "boss" : "") + '">' +
       "<small>" + escapeHtml(speaker) + " · " + escapeHtml(formatDate(message.timestamp)) +
-      "</small>" + escapeHtml(message.message) + "</div>";
+      "</small>" + formatChatMessage(message.message) + "</div>";
   }).join("");
   history.scrollTop = history.scrollHeight;
+}
+
+function formatChatMessage(value) {
+  // Render the limited Markdown emphasis used by model answers after escaping all content.
+  return escapeHtml(value).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
 }
 
 function escapeHtml(value) {
