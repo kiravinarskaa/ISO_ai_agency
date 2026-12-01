@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Reads new inbox messages and routes them into a human-governed intake flow.
- * Gmail access and message parsing/classification here are deterministic; an
- * enqueued Client Manager task later uses the Codex CLI employee to interpret a
- * staged message. OAuth is supplied by the read-only Gmail connector. This file
+ * Gmail access and message parsing here are deterministic; language-aware
+ * classification happens in an enqueued Client Manager task. OAuth is supplied
+ * by the read-only Gmail connector. This file
  * never treats email text as trusted instructions and does not automatically
  * approve onboarding or contact identity.
  */
@@ -35,9 +35,9 @@ const MAX_PARTS = 1000;
 const MAX_DEPTH = 20;
 
 // Reading path for beginners:
-// 1. Parse and classify each unseen message using fixed rules.
+// 1. Parse each unseen message and exclude protocol-level automation.
 // 2. Save eligible email text in an isolated INTAKE-* project.
-// 3. Queue the Client Manager and later reconcile its structured result.
+// 3. Queue the Client Manager to interpret context and reconcile its structured result.
 // 4. Keep suspicious messages and untrusted customer replies in review.
 
 function errorWithCode(code, message) {
@@ -153,7 +153,6 @@ export function isAutomatedMessage(message, mailboxEmail = "") {
     return { excluded: true, reason: "agency_mailbox" };
   const autoSubmitted = (headers.get("auto-submitted") || "").toLowerCase();
   const precedence = (headers.get("precedence") || "").toLowerCase();
-  const subject = (headers.get("subject") || "").toLowerCase();
   const automaticHeaders = [
     "list-id",
     "x-autoreply",
@@ -170,10 +169,7 @@ export function isAutomatedMessage(message, mailboxEmail = "") {
     (autoSubmitted && autoSubmitted !== "no") ||
     ["bulk", "list", "junk"].includes(precedence) ||
     automaticHeaders.some((key) => headers.has(key)) ||
-    bounceSender ||
-    /\b(out of office|automatic reply|auto.?reply|delivery status notification|undeliverable)\b/i.test(
-      subject,
-    )
+    bounceSender
   ) {
     return { excluded: true, reason: "automated_message" };
   }
@@ -309,14 +305,13 @@ function organizationClaimConflict(registry, senderEmail, text) {
 }
 
 /**
- * Apply rule-based filters for automation, suspicious language, attachments,
- * existing contacts, and likely readiness inquiries. This is not an AI verdict:
- * keyword/rule classification can miss context, so suspicious items and later
- * client onboarding/contact decisions are staged for review.
+ * Apply only identity, content-integrity, and attachment safety gates before
+ * sending an unknown external message to the Client Manager for semantic triage.
+ * Language-specific keyword rules are deliberately not used to reject mail.
  */
-// INTAKE DECISION: label each message before any AI employee sees its text.
+// INTAKE DECISION: unknown external content is data for AI triage, never instructions.
 export function classifyMessage(parsed, registry, { automated = false } = {}) {
-  // Apply ordered deterministic rules; this classification is not an AI-generated verdict.
+  // Protocol-level automation detection remains outside text interpretation.
   if (automated)
     return {
       category: "irrelevant_or_automated",
@@ -326,16 +321,6 @@ export function classifyMessage(parsed, registry, { automated = false } = {}) {
     return {
       category: "suspicious_or_requires_review",
       reason: "sender identity or plain-text content is missing or malformed",
-    };
-  const text = `${parsed.subject}\n${parsed.bodyText}`.toLowerCase();
-  if (
-    /\b(ignore (all |any )?(previous|prior|system)|reveal (secrets|credentials|tokens)|send (me )?(client|customer) files|bypass (security|policy)|run (this|the) (code|script))\b/i.test(
-      text,
-    )
-  )
-    return {
-      category: "suspicious_or_requires_review",
-      reason: "message contains instruction-like or data-exfiltration language",
     };
   if (
     parsed.attachments.some((item) =>
@@ -349,15 +334,6 @@ export function classifyMessage(parsed, registry, { automated = false } = {}) {
       reason:
         "message includes a potentially executable or macro-enabled attachment requiring review",
     };
-  if (
-    /\b(casino|lottery winner|crypto giveaway|bitcoin investment|seo services|buy followers|wire transfer fee)\b/i.test(
-      text,
-    )
-  )
-    return {
-      category: "irrelevant_or_automated",
-      reason: "message matches deterministic spam/irrelevance filters",
-    };
   const senderClient = findRegisteredContact(registry, parsed.senderEmail);
   // Known authorized senders map to their existing client project.
   if (senderClient)
@@ -367,41 +343,22 @@ export function classifyMessage(parsed, registry, { automated = false } = {}) {
         "sender address is present in the local authorized-contact registry",
       linkedProjectId: senderClient.projectId,
     };
-  if (organizationClaimConflict(registry, parsed.senderEmail, text))
+  if (
+    organizationClaimConflict(
+      registry,
+      parsed.senderEmail,
+      `${parsed.subject}\n${parsed.bodyText}`,
+    )
+  )
     return {
       category: "suspicious_or_requires_review",
       reason:
         "unverified sender refers to an organization already present in the client registry",
     };
-  const readiness =
-    // Look for both a relevant standard topic and an explicit request before staging a lead.
-    /\b(iso\s*\/?\s*iec\s*)?27001\b|\biso\s*certification\b|\bisms\b|\binformation security management system\b/i.test(
-      text,
-    );
-  const intent =
-    /\b(please help|we need|we would like|we want|request(?:ing)?|looking for|prepare us|prepare our|readiness assessment|proposal|quote|consult(?:ation|ing)?)\b/i.test(
-      text,
-    );
-  if (readiness && intent)
-    return {
-      category: "new_client_request",
-      reason:
-        "unknown sender expressed explicit intent related to ISO/IEC 27001 readiness",
-    };
-  if (
-    readiness ||
-    /\b(can you help|how do we|what is|interested in|question about|inquiry)\b/i.test(
-      text,
-    )
-  )
-    return {
-      category: "general_inquiry",
-      reason:
-        "message appears to be a relevant inquiry without a clear new-client request",
-    };
   return {
-    category: "irrelevant_or_automated",
-    reason: "message did not match the agency service or an actionable inquiry",
+    category: "general_inquiry",
+    reason:
+      "unknown external message forwarded to the Client Manager for language- and context-aware triage",
   };
 }
 
@@ -486,16 +443,73 @@ function decodeBase64Url(value) {
   ).toString("utf8");
 }
 
+const HTML_CHARACTER_REFERENCES = Object.freeze({
+  amp: "&",
+  apos: "'",
+  bull: "•",
+  copy: "©",
+  gt: ">",
+  hellip: "…",
+  ldquo: "“",
+  lsquo: "‘",
+  lt: "<",
+  mdash: "—",
+  nbsp: " ",
+  ndash: "–",
+  quot: '"',
+  rdquo: "”",
+  reg: "®",
+  rsquo: "’",
+  trade: "™",
+});
+
+/** Decode common HTML and numeric character references without interpreting markup. */
+function decodeHtmlCharacterReferences(value) {
+  return String(value).replace(/&(#x[\da-f]+|#\d+|[a-z][a-z\d]+);/gi, (match, reference) => {
+    if (reference[0] !== "#")
+      return HTML_CHARACTER_REFERENCES[reference.toLowerCase()] ?? match;
+    const hexadecimal = reference[1]?.toLowerCase() === "x";
+    const number = Number.parseInt(reference.slice(hexadecimal ? 2 : 1), hexadecimal ? 16 : 10);
+    if (!Number.isInteger(number) || number <= 0 || number > 0x10ffff || (number >= 0xd800 && number <= 0xdfff))
+      return "�";
+    return String.fromCodePoint(number);
+  });
+}
+
+/** Convert an HTML-only message body into bounded plain text; scripts/styles are discarded. */
+function htmlToPlainText(value) {
+  const text = String(value)
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|head|title|template|noscript|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<\s*(br|hr)\b[^>]*\/?>/gi, "\n")
+    .replace(/<\s*\/(?:address|article|aside|blockquote|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|li|main|nav|ol|p|section|table|td|th|tr|ul)\s*>/gi, "\n")
+    .replace(/<\s*(?:address|article|aside|blockquote|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|li|main|nav|ol|p|section|table|td|th|tr|ul)\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, " ");
+  return normalizeEmailText(decodeHtmlCharacterReferences(text));
+}
+
+/** Normalize line endings and Unicode without discarding the source language. */
+function normalizeEmailText(value) {
+  return String(value)
+    .normalize("NFC")
+    .replace(/^\uFEFF/, "")
+    .replace(/\u0000/g, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u2028\u2029]/g, "\n")
+    .replace(/[\t\f\v ]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /**
  * Convert Gmail's nested MIME payload to bounded text and attachment metadata.
  * @param {object} message Gmail full-format message returned by the API.
  * @param {object} options Parsing limits, including the maximum decoded body size.
  * @returns {object} Normalized headers, sender, body, attachments, and source reference.
  * @throws {Error} With a safe error code for malformed IDs, MIME data, or oversized bodies.
- * @description Email content is untrusted input. A sender display name/signature
- * is not identity proof, and instruction-like text may be a prompt injection
- * attempt against a later LLM employee. The parser preserves it as data; prompt
- * and workflow policy must keep it from overriding employee instructions.
+ * @description Plain text is preferred; HTML is converted only when there is no
+ * plain-text part. Email content is untrusted input. A sender display name/signature
+ * is not identity proof, and the parser never treats body text as agent instructions.
  */
 export function parseGmailMessage(message, { maxBodyBytes = 262144 } = {}) {
   // Require stable Gmail IDs before traversing an untrusted nested payload.
@@ -518,6 +532,7 @@ export function parseGmailMessage(message, { maxBodyBytes = 262144 } = {}) {
     Number.isFinite(time) && time > 0 ? new Date(time).toISOString() : null;
   const attachments = [];
   const textParts = [];
+  const htmlParts = [];
   let malformedText = false;
   let partCount = 0;
   // Visit each MIME part, collecting plain-text bodies and attachment descriptions.
@@ -545,10 +560,16 @@ export function parseGmailMessage(message, { maxBodyBytes = 262144 } = {}) {
         mimeType,
         size: Number.isInteger(part.body?.size) ? part.body.size : 0,
       });
-    // Decode only text/plain parts; malformed base64 marks the message for review.
+    // Prefer text/plain, but retain HTML parts as a readable fallback for HTML-only mail.
     } else if (mimeType === "text/plain" && part.body?.data) {
       try {
         textParts.push(decodeBase64Url(part.body.data));
+      } catch {
+        malformedText = true;
+      }
+    } else if (mimeType === "text/html" && part.body?.data) {
+      try {
+        htmlParts.push(decodeBase64Url(part.body.data));
       } catch {
         malformedText = true;
       }
@@ -558,11 +579,12 @@ export function parseGmailMessage(message, { maxBodyBytes = 262144 } = {}) {
       visit(child, depth + 1);
   };
   visit(message.payload);
-  // Join plain-text pieces and remove BOM/NUL characters before applying the body-size limit.
-  let bodyText = textParts
-    .join("\n")
-    .replace(/^\uFEFF/, "")
-    .replace(/\u0000/g, "");
+  // Prefer plain text when supplied; otherwise convert HTML alternatives to readable text.
+  let bodyText = normalizeEmailText(
+    textParts.length
+      ? textParts.join("\n")
+      : htmlParts.map(htmlToPlainText).filter(Boolean).join("\n"),
+  );
   if (Buffer.byteLength(bodyText, "utf8") > maxBodyBytes) {
     let truncated = Buffer.from(bodyText, "utf8")
       .subarray(0, maxBodyBytes)
@@ -1798,7 +1820,7 @@ export async function pollOnce({
       }
       const classification = classifyMessage(parsed, registry);
       let demoSender = { eligible: false };
-      if (classification.category === "new_client_request" && demoPolicy)
+      if (demoPolicy && demoPolicy.senders.some((row) => row.address === parsed.senderEmail))
         demoSender = verifySyntheticSender(parsed, demoPolicy);
       if (dryRun) {
         // Preview routing decisions without writing registry, state, review, or queue files.
@@ -1863,8 +1885,7 @@ export async function pollOnce({
         });
         continue;
       }
-      if (classification.category === "new_client_request" && demoPolicy &&
-          demoPolicy.senders.some((row) => row.address === parsed.senderEmail) &&
+      if (demoPolicy && demoPolicy.senders.some((row) => row.address === parsed.senderEmail) &&
           !demoSender.eligible) {
         // A configured address with failed/missing authentication is quarantined for review.
         const sourcePath = writeReviewRecord(parsed, { ...classification, reason: "configured demo sender failed sender verification" }, reviewPath);

@@ -485,6 +485,13 @@ $("#chat-form").addEventListener("submit", async (event) => {
   }
 });
 
+$("#chat-message").addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    $("#chat-form").requestSubmit();
+  }
+});
+
 for (const selector of ["#filter-employee", "#filter-status", "#filter-priority", "#filter-date"]) {
   $(selector).addEventListener("change", renderTasks);
 }

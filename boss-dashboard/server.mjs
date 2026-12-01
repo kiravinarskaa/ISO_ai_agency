@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { executionLedgerToTasks } from "./execution-ledger.mjs";
+import { answerFromTasks, normalizeChatText } from "./chat.mjs";
 
 // Keep these IDs aligned with the eight roles in the agency runner.
 const EMPLOYEES = [
@@ -361,95 +362,6 @@ function todayKey(date = new Date()) {
   }).format(date);
 }
 
-function startOfWeek(date = new Date()) {
-  const localParts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Tashkent",
-    weekday: "short",
-  }).format(date);
-  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(localParts);
-  const localDate = new Date(date);
-  localDate.setDate(localDate.getDate() - ((weekday + 6) % 7));
-  return todayKey(localDate);
-}
-
-function answerFromTasks(question, selectedEmployee, tasks) {
-  const text = question.toLowerCase();
-  const relevant = selectedEmployee
-    ? tasks.filter((task) => task.employeeId === selectedEmployee)
-    : tasks;
-  const label = selectedEmployee
-    ? EMPLOYEES.find((employee) => employee.id === selectedEmployee)?.name || selectedEmployee
-    : "the agency";
-
-  if (text.includes("block")) {
-    const blocked = relevant.filter((task) => task.status === "Blocked");
-    if (!blocked.length) return "There are no blocked tasks recorded for " + label + ".";
-    return blocked.map((task) =>
-      task.title + ": " + (task.blockerReason || "No blocker reason has been recorded."),
-    ).join("\n");
-  }
-
-  if (text.includes("most") && text.includes("week")) {
-    const weekStart = startOfWeek();
-    const counts = EMPLOYEES.map((employee) => ({
-      employee,
-      count: relevant.filter((task) =>
-        task.employeeId === employee.id &&
-        task.status === "Completed" &&
-        task.completionTime &&
-        task.completionTime.slice(0, 10) >= weekStart,
-      ).length,
-    })).sort((a, b) => b.count - a.count);
-    if (!counts.length || counts[0].count === 0) {
-      return "No completed tasks are recorded for this week yet.";
-    }
-    return counts[0].employee.name + " has completed the most this week: " +
-      counts[0].count + " task(s), based on the ledger.";
-  }
-
-  if (text.includes("running") || text.includes("in progress") || text.includes("currently")) {
-    const running = relevant.filter((task) => task.status === "In Progress");
-    const stale = running.filter((task) => task.staleProgress);
-    if (!running.length) return "No tasks are marked In Progress in the task ledger.";
-    if (stale.length) {
-      const example = stale[0];
-      const lastUpdate = example.updatedAt || example.timestamp;
-      return label + " has " + running.length + " task(s) marked In Progress in the Sheet; " +
-        stale.length + " have no update in the last 2 hours" +
-        (lastUpdate ? " (for example, " + example.title + " was last updated " + lastUpdate + ")" : "") +
-        ". The dashboard cannot confirm a live process from Sheet status alone; check Railway logs.";
-    }
-    return label + " has " + running.length +
-      " task(s) marked In Progress in the Sheet with updates in the last 2 hours. Check Railway logs to confirm live execution.";
-  }
-
-  if (text.includes("today")) {
-    const asksForCompletion = ["completed", "finished", "done", "published", "output"]
-      .some((word) => text.includes(word));
-    const count = relevant.filter((task) => {
-      if (asksForCompletion) {
-        return task.status === "Completed" &&
-          task.completionTime &&
-          todayKey(new Date(task.completionTime)) === todayKey();
-      }
-      return task.timestamp && todayKey(new Date(task.timestamp)) === todayKey();
-    }).length;
-    return label + (asksForCompletion
-      ? " has completed " + count + " task(s) today."
-      : " has received " + count + " task(s) today.");
-  }
-
-  if (text.includes("status") || text.includes("how many") || text.includes("summary")) {
-    const counts = Object.fromEntries(STATUSES.map((status) => [
-      status, relevant.filter((task) => task.status === status).length,
-    ]));
-    return label + " task counts: " +
-      STATUSES.map((status) => status + " " + counts[status]).join(", ") + ".";
-  }
-
-  return "I can answer from the task ledger about task counts, running work, blocked reasons, and this week's completions. I don't have enough ledger data to answer that question yet.";
-}
-
 async function serveFile(response, filename, contentType) {
   try {
     const content = await fs.readFile(path.join(PUBLIC, filename));
@@ -671,16 +583,25 @@ async function handleApi(request, response, url) {
     const body = await readJson(request);
     const conversationId = body.conversationId;
     const employeeId = body.employeeId || "";
-    const question = typeof body.message === "string" ? body.message.trim() : "";
+    const question = normalizeChatText(body.message);
     if (
       !/^[0-9a-f-]{36}$/i.test(conversationId || "") ||
-      !question || question.length > 2000 ||
+      !question || question.length > 4000 ||
       (employeeId && !EMPLOYEES.some((employee) => employee.id === employeeId))
     ) {
       json(response, 400, { error: "Check the chat message and selected employee." });
       return;
     }
-    const answer = answerFromTasks(question, employeeId, await getTasks());
+    const history = await getChatHistory(conversationId);
+    let answer;
+    try {
+      answer = await answerFromTasks(question, employeeId, await getTasks(), history);
+    } catch (error) {
+      console.error("Dashboard AI chat failed:", error.message);
+      const known = /^(AI chat is not configured|OLLAMA_BASE_URL|AI chat provider returned HTTP|AI chat provider returned invalid|AI chat provider returned empty)/.test(error.message);
+      json(response, 503, { error: known ? error.message : "AI chat is unavailable. Check the Ollama variables and Railway logs." });
+      return;
+    }
     await saveChat(conversationId, "Boss", employeeId, question);
     await saveChat(conversationId, employeeId || "project-manager", employeeId, answer);
     json(response, 200, { answer });

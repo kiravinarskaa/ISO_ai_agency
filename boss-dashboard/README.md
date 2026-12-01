@@ -50,11 +50,11 @@ Open `http://localhost:3000`. Keep the service-account file outside the reposito
 
 Task summaries refresh while the page is visible. The current task snapshot is cached briefly across browsers; archive history and full-sheet chat context use separate caches. The UI may not show short-lived stages that begin and finish between polls.
 
-**Ask the team** uses the configured Ollama endpoint for a natural-language response grounded in the selected dashboard task scope and recent chat messages. It makes a model request only when the user submits a question. No write or email tools are given to the model. Provider and configuration failures are surfaced as errors.
+**Ask the team** sends each submitted message to the configured Ollama-compatible `/chat/completions` endpoint. It interprets meaning instead of matching English trigger words, accepts multiline messages and Unicode, and answers in the user's language when practical. The selected employee's task rows and up to 12 recent messages ground the response; Project Manager can use up to 100 newest task rows (bounded to 90,000 characters), while a specialist selection receives only that employee's rows. The model receives read-only records and has no tools, so it cannot change tasks or send email. Configure `OLLAMA_BASE_URL`, `OLLAMA_API_KEY`, and `DASHBOARD_CHAT_MODEL` on Railway. Provider/configuration failures are shown instead of falling back to keyword-only replies.
 
-The workbook chat context can include `Ledger`, `Task Ledger`, `Chat History`, `Run Outputs`, `Dashboard Archives`, and `Email Delivery`. It reads existing tabs without creating missing ones. All rows are read, while evidence sent to the model is bounded per tab; row counts, unavailable tabs, and truncation are disclosed. Answers are prompted to cite tab names and source row numbers. Sheet content can be stale and cannot independently verify email delivery.
+The chat evidence consists of the merged `Task Ledger` and agency `Ledger` task records plus up to 12 recent messages from `Chat History`. Task context is bounded to 100 newest records and 90,000 characters; specialist selections receive only their own task rows. Sheet content can be stale and cannot independently verify email delivery.
 
-For dashboard AI chat, configure `OLLAMA_BASE_URL`, `OLLAMA_API_KEY`, and `DASHBOARD_CHAT_MODEL` on the public dashboard service. This uses Ollama Cloud directly. Reuse Railway variable references where possible; never put keys in source files.
+For dashboard AI chat, configure `OLLAMA_BASE_URL` (for Ollama Cloud, `https://ollama.com/v1`), `OLLAMA_API_KEY`, and `DASHBOARD_CHAT_MODEL` on the public dashboard service. Reuse Railway variable references where possible; never put keys in source files.
 
 ## Run history
 
