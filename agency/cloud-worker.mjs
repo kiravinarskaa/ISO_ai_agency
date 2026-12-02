@@ -513,9 +513,22 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
   const eligibility = evaluatePublicPreliminary({ record: publicRecord, brief, projectRoot });
   if (!eligibility.eligible) {
     parent.status = "Blocked";
-    parent.blockerReason = "Intake held for review or missing scope information. No customer email was sent.";
+    let clarificationStatus = "disabled";
+    if (emailDelivery?.customerClarificationEnabled) {
+      try {
+        const queued = emailDelivery.queueClarification(projectId, eligibility.missing);
+        clarificationStatus = queued.outcome;
+        if (queued.outcome === "queued") {
+          await flushEmailDelivery();
+          clarificationStatus = emailDelivery.status(projectId).states["customer-clarification"] || "queued";
+        }
+      } catch (error) {
+        clarificationStatus = error.code || "held";
+      }
+    }
+    parent.blockerReason = `Assessment paused; missing scope information. Customer clarification: ${clarificationStatus}. No assessment report was sent.`;
     await updateTask(sheets, parent);
-    workerLog(`Intake held for review; project ${projectId}; missing items ${eligibility.missing.length}.`);
+    workerLog(`Intake needs customer clarification; project ${projectId}; missing items ${eligibility.missing.length}; message ${clarificationStatus}.`);
     return false;
   }
 
@@ -659,13 +672,14 @@ async function processEmailIntake(sheets) {
     const processedPath = path.join(GMAIL_STATE_DIR, "processed-projects.json");
     let processed = {};
     try { processed = JSON.parse(await fs.readFile(processedPath, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
-    if (processed[update.projectId]) continue;
+    const replyMarker = intake.followupMessageId ? `reply:${intake.followupMessageId}` : null;
+    if (processed[update.projectId] && (!replyMarker || String(processed[update.projectId]).startsWith(replyMarker))) continue;
 
     try {
       const completed = await runEligibleEmailProject(sheets, settings, dashboardTask, update.projectId, paths);
-      processed[update.projectId] = completed ? "completed" : "held-for-review";
+      processed[update.projectId] = completed ? "completed" : (replyMarker || "held-for-review");
     } catch (error) {
-      processed[update.projectId] = "blocked";
+      processed[update.projectId] = replyMarker || "blocked";
       workerLog(`Email workflow blocked; project ${update.projectId}; ${error.code || "WORKFLOW_ERROR"}.`);
     }
     const tempPath = processedPath + ".tmp";
@@ -741,9 +755,10 @@ server.listen(port, "0.0.0.0", async () => {
     try {
       const deliveryConfig = emailDeliveryConfig();
       emailDelivery = createCloudEmailDelivery({ projectsRoot: PROJECTS_DIR,
-        stateRoot: path.join(WORKER_STATE_DIR, "email-delivery"), config: deliveryConfig,
+        stateRoot: path.join(WORKER_STATE_DIR, "email-delivery"),
+        customerFollowupStatePath: path.join(GMAIL_STATE_DIR, "customer-followups.json"), config: deliveryConfig,
         log: result => workerLog(`Email ${result.kind}: ${result.status}${result.code ? " (" + result.code + ")" : ""}.`) });
-      console.log(deliveryConfig.enabled ? "Cloud email delivery enabled: customer receipt, Boss request details, and validated customer report with Boss CC."
+      console.log(deliveryConfig.enabled ? `Cloud email delivery enabled: customer receipt, Boss request details, and validated customer report with Boss CC; customer clarification ${deliveryConfig.customerClarificationEnabled ? "enabled" : "disabled"}.`
         : "Cloud email delivery disabled. Set EMAIL_DELIVERY_ENABLED=true and configure BOSS_EMAIL plus the separate Gmail sending grant.");
     } catch (error) {
       console.error("Cloud email delivery disabled:", error.code || "EMAIL_CONFIG_INVALID");

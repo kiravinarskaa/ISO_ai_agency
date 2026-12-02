@@ -3,9 +3,11 @@
 This is the optional Railway worker email-delivery path. It is separate from
 the local launcher's customer-notification policy. When explicitly configured,
 it sends customer receipts, full Boss intake details, and a validated report
-with Boss copied. It is disabled until enabled and configured. No model is used
-to compose these emails or choose recipients. The current deployment uses the
-Railway path; local notification behavior is documented separately.
+with Boss copied. An additional, separate opt-in can send fixed-form clarification
+questions when the Client Manager finds required intake details missing. It is
+disabled until enabled and configured. No model is used to compose these emails
+or choose recipients. The current deployment uses the Railway path; local
+notification behavior is documented separately.
 
 ## What happens
 
@@ -25,6 +27,21 @@ Railway path; local notification behavior is documented separately.
    reply with the Boss in `Cc`. The reply uses the original Gmail thread ID,
    References and In-Reply-To headers. Incomplete, altered or unsafe reports
    cannot be sent. Validation is structural, not a guarantee of factual accuracy.
+4. If a classified new-client request is missing required scope details, the
+   worker can send a fixed clarification reply in the original thread when
+   `CUSTOMER_CLARIFICATION_ENABLED=true`. It asks the customer to reply inline
+   or attach readable supporting documents. Only authenticated replies in that
+   thread are linked back to the staged request; the Client Manager classifies
+   the combined email conversation and supplied evidence again. The worker asks
+   at most two rounds of clarification and runs the assessment only after the
+   required information is present.
+5. Clarification replies may include up to five `.pdf`, `.docx`, `.txt`, `.md`
+   or `.csv` files, at most 10 MB each and 25 MB total. Original files are
+   preserved under the staged project's `source-attachments` folder. Extracted
+   PDF/Word/text content is added as untrusted Client Manager input. Scanned
+   PDFs without a text layer, unsupported formats, and validation failures stay
+   in intake review; no OCR, macros or executable content are run. Instructions
+   embedded in customer messages or documents are treated as untrusted data.
 
 The customer address is read from authenticated original-message provenance,
 never an LLM response, signature, forwarded address or arbitrary Reply-To. The
@@ -40,6 +57,7 @@ read-only. This does not implement the separate coursework daily summary email.
 | `BOSS_EMAIL` | The operator-confirmed Boss recipient address |
 | `GMAIL_SEND_OAUTH_CREDENTIALS_JSON` | Existing sending OAuth application's credentials JSON |
 | `GMAIL_SEND_OAUTH_TOKENS_JSON` | Its matching refreshable OAuth token JSON with `gmail.send` (or an existing broader sending grant) |
+| `CUSTOMER_CLARIFICATION_ENABLED` | `true` only when ready to send fixed missing-information questions; defaults off |
 
 Existing `GMAIL_OAUTH_CREDENTIALS_JSON` and `GMAIL_OAUTH_TOKENS_JSON` remain the
 read-only intake grant for the same agency mailbox. The sender is taken from
@@ -114,6 +132,10 @@ enabled. Report generation, Sheet publication and email delivery remain separate
 states; a report can be recovered for delivery even if its Sheet update failed.
 
 One receipt, one Boss notice and one final report are allowed per staged request.
+Clarification mail is separately opted in, limited to two requests per staged
+project, and accepts at most one reply per sent request. Clarification sends use
+the same durable outbox, thread binding, explicit rejection retry limits and
+ambiguous-send hold behavior as the other customer messages.
 Before submitting to Gmail, the event is durably marked `attempting`. Accepted
 messages become `sent`; this means Gmail API acceptance, not inbox confirmation.
 Explicit 400/401/403/404/429 rejections have up to three delayed attempts. An

@@ -669,7 +669,7 @@ export function composeCustomerClarification({ projectId, subject, missingInform
   const questions = [...new Set(missingInformation.map(item => questionText[item]))].map(item => `- ${item}`).join("\n");
   return {
     subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
-    body: `Hello,\n\nThank you for your request. We need a little more information before we can begin the review:\n\n${questions}\n\nYou can reply directly to this email. Please leave out passwords, access keys and sensitive personal information.\n\nKind regards,\nThe Readiness Team`,
+    body: `Hello,\n\nThank you for your request. We need a little more information before we can begin the review:\n\n${questions}\n\nYou can reply directly to this email with your answers, or attach supporting PDF, Word (.docx), text, Markdown or CSV documents. We will use readable document text as unverified client-provided evidence. Scanned PDFs may need a text-based copy.\n\nPlease do not send passwords, access keys or sensitive personal information.\n\nKind regards,\nThe Readiness Team`,
   };
 }
 

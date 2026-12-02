@@ -2,10 +2,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { validateManifest } from "./reporting.mjs";
+import { validateManifest, composeCustomerClarification } from "./reporting.mjs";
 
 const ROLES = ["client-manager", "isms-readiness-planner", "requirements-evidence-specialist", "technical-controls-analyst", "security-awareness-specialist", "corrective-action-specialist", "readiness-metrics-analyst", "project-manager"];
-const KINDS = ["customer-receipt", "boss-intake", "customer-report"];
+const KINDS = ["customer-receipt", "boss-intake", "customer-report", "customer-clarification"];
 const SEND_SCOPES = ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.modify", "https://mail.google.com/"];
 const digest = value => crypto.createHash("sha256").update(value).digest("hex");
 function fail(code) { throw Object.assign(new Error(code), { code }); }
@@ -50,7 +50,8 @@ export function emailDeliveryConfig(env = process.env) {
   }
   if (!tokens.refresh_token || !intakeTokens.refresh_token) fail("EMAIL_REFRESH_TOKEN_MISSING");
   if (!String(tokens.scope || "").split(/\s+/).some(scope => SEND_SCOPES.includes(scope))) fail("EMAIL_SEND_SCOPE_MISSING");
-  return { enabled: true, boss, credentials, tokens, intakeCredentials, intakeTokens };
+  return { enabled: true, boss, credentials, tokens, intakeCredentials, intakeTokens,
+    customerClarificationEnabled: env.CUSTOMER_CLARIFICATION_ENABLED === "true" };
 }
 
 export async function createGmailEmailTransport(config) {
@@ -144,12 +145,37 @@ export function composeDelivery({ from, to, cc, subject, text, threadId, referen
   return { raw: Buffer.from(parts.join("\r\n")).toString("base64url"), ...(threadId ? { threadId } : {}) };
 }
 
-export function createCloudEmailDelivery({ projectsRoot, stateRoot, config, transportFactory = createGmailEmailTransport, log = () => {}, clock = () => Date.now() }) {
+export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFollowupStatePath = path.join(stateRoot, "customer-followups.json"),
+  config, transportFactory = createGmailEmailTransport, log = () => {}, clock = () => Date.now() }) {
   const root = path.resolve(stateRoot);
   if (config.enabled) fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   let transport;
   const routing = ctx => digest(JSON.stringify([config.boss, ctx.recipient, ctx.messageId, ctx.threadId]));
   const eventPath = (ctx, projectId, kind) => path.join(root, digest(JSON.stringify([projectId, ctx.messageId, kind])) + ".json");
+  const followupState = () => {
+    try { return readJson(customerFollowupStatePath); }
+    catch (error) { if (error.code === "ENOENT") return { schemaVersion: 1, projects: {} }; throw error; }
+  };
+  const saveFollowupState = value => atomic(customerFollowupStatePath, value);
+  const updateClarificationState = (event, ctx, status) => {
+    const state = followupState();
+    const prior = state.projects[event.projectId];
+    if (prior && (prior.sourceMessageId !== ctx.messageId || prior.threadId !== ctx.threadId || prior.recipient !== ctx.recipient))
+      fail("EMAIL_FOLLOWUP_STATE_INVALID");
+    const record = prior || { projectId: event.projectId, sourceMessageId: ctx.messageId, threadId: ctx.threadId,
+      recipient: ctx.recipient, sentCount: 0, responses: [] };
+    record.status = status;
+    record.pendingSequence = event.sequence;
+    record.awaitingResponse = status === "sent";
+    if (status === "sent") {
+      record.sentCount = event.sequence;
+      record.gmailMessageId = event.gmailMessageId;
+      record.sentAt = event.sentAt;
+      delete record.pendingSequence;
+    }
+    state.projects[event.projectId] = record;
+    saveFollowupState(state);
+  };
   const enqueue = (projectId, kind, manifestRelative) => {
     if (!config.enabled) return;
     const ctx = sourceFor(projectsRoot, projectId);
@@ -162,6 +188,7 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, config, tran
   };
   return {
     enabled: config.enabled,
+    customerClarificationEnabled: config.enabled && config.customerClarificationEnabled === true,
     queueIntake(projectId) {
       // Called only for newly staged messages, not the historical inbox.
       enqueue(projectId, "boss-intake"); enqueue(projectId, "customer-receipt");
@@ -172,6 +199,39 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, config, tran
       const relative = path.relative(ctx.projectRoot, manifestPath).split(path.sep).join("/");
       prepareValidatedReport(ctx.projectRoot, projectId, relative);
       enqueue(projectId, "customer-report", relative);
+    },
+    queueClarification(projectId, missingInformation) {
+      if (!config.enabled || config.customerClarificationEnabled !== true) return { outcome: "disabled" };
+      const ctx = sourceFor(projectsRoot, projectId);
+      if (ctx.source.senderAuthenticationVerified !== true ||
+          ctx.source.deterministicClassification?.category !== "new_client_request" ||
+          !/^<[^<>\s\r\n]{1,250}>$/.test(ctx.source.rfcMessageId || "")) fail("EMAIL_CLARIFICATION_SOURCE_INVALID");
+      const email = composeCustomerClarification({ projectId, subject: ctx.source.subject, missingInformation });
+      const state = followupState();
+      if (state.schemaVersion !== 1 || !state.projects || typeof state.projects !== "object") fail("EMAIL_FOLLOWUP_STATE_INVALID");
+      const prior = state.projects[projectId];
+      if (prior && (prior.sourceMessageId !== ctx.messageId || prior.threadId !== ctx.threadId || prior.recipient !== ctx.recipient))
+        fail("EMAIL_FOLLOWUP_STATE_INVALID");
+      if (prior?.awaitingResponse) return { outcome: "awaiting_response", sentCount: prior.sentCount || 0 };
+      if (["queued", "attempting", "ambiguous"].includes(prior?.status)) return { outcome: prior.status, sentCount: prior.sentCount || 0 };
+      const sequence = Number(prior?.sentCount || 0) + 1;
+      if (sequence > 2) return { outcome: "limit_reached", sentCount: prior.sentCount || 0 };
+      const file = eventPath(ctx, projectId, "customer-clarification-" + sequence);
+      if (fs.existsSync(file)) {
+        const existing = readJson(file);
+        if (["held", "attempting", "ambiguous"].includes(existing.status)) return { outcome: existing.status, sequence };
+      } else {
+        const event = { schemaVersion: 1, projectId, kind: "customer-clarification", sequence,
+          missingInformation, sourceMessageId: ctx.messageId, routingHash: routing(ctx),
+          status: "pending", attempts: 0, createdAt: new Date(clock()).toISOString() };
+        const fd = fs.openSync(file, "wx", 0o600);
+        try { fs.writeFileSync(fd, JSON.stringify(event)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      }
+      const record = prior || { projectId, sourceMessageId: ctx.messageId, threadId: ctx.threadId,
+        recipient: ctx.recipient, sentCount: 0, responses: [] };
+      record.status = "queued"; record.awaitingResponse = false; record.pendingSequence = sequence;
+      state.projects[projectId] = record; saveFollowupState(state);
+      return { outcome: "queued", sequence };
     },
     recoverReports() {
       if (!config.enabled) return;
@@ -200,7 +260,7 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, config, tran
     async flush() {
       if (!config.enabled) return [];
       const results = [];
-      const priority = { "customer-receipt": 0, "boss-intake": 1, "customer-report": 2 };
+      const priority = { "customer-receipt": 0, "boss-intake": 1, "customer-clarification": 2, "customer-report": 3 };
       const queued = fs.readdirSync(root).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => {
         const file = safeFile(root, name); return { file, event: readJson(file) };
       }).sort((a, b) => (priority[a.event.kind] ?? 9) - (priority[b.event.kind] ?? 9) || String(a.event.createdAt).localeCompare(String(b.event.createdAt)));
@@ -230,6 +290,11 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, config, tran
             message = composeDelivery({ from, to: config.boss, subject: `New customer request: ${ctx.source.subject}`,
               text: `Client Manager received a new customer request.\n\nFrom: ${ctx.source.sender || ctx.recipient}\nSender address: ${ctx.recipient}\nReceived: ${ctx.source.receivedAt || "Not recorded"}\nSubject: ${ctx.source.subject}\nSender authentication: ${ctx.source.senderAuthenticationVerified === true ? "passed" : "not verified; review required"}\n\nCustomer request (untrusted client content):\n${ctx.source.bodyText || "No plain text available; see attached original."}\n\nAttachments:\n${attachments}\n\nThe attached original-request.eml preserves the full original message and its attachments, including content omitted by intake text limits. Client content has not been independently verified.`,
               attachment: { name: "original-request.eml", type: "application/octet-stream", data: original } });
+          } else if (event.kind === "customer-clarification") {
+            const clarification = composeCustomerClarification({ projectId: event.projectId,
+              subject: ctx.source.subject, missingInformation: event.missingInformation });
+            message = composeDelivery({ from, to: ctx.recipient, subject: clarification.subject,
+              text: clarification.body, threadId: ctx.threadId, reference: ctx.source.rfcMessageId });
           } else {
             const attachment = event.kind === "customer-report" ? prepareValidatedReport(ctx.projectRoot, event.projectId, event.manifestRelative) : null;
             const text = attachment
@@ -241,23 +306,29 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, config, tran
           }
           event.status = "attempting"; event.attempts++; event.attemptedAt = new Date(clock()).toISOString();
           atomic(file, event); // Durable before the external side effect.
+          if (event.kind === "customer-clarification") updateClarificationState(event, ctx, "attempting");
           try {
             event.gmailMessageId = await transport.send(message);
             if (typeof event.gmailMessageId !== "string" || !event.gmailMessageId) fail("EMAIL_SEND_UNCONFIRMED");
             event.status = "sent"; event.sentAt = new Date(clock()).toISOString();
             atomic(file, event);
+            if (event.kind === "customer-clarification") updateClarificationState(event, ctx, "sent");
           } catch (error) {
             const status = Number(error.response?.status || error.code);
             event.status = [400, 401, 403, 404, 429].includes(status) ? "rejected" : "ambiguous";
             event.failureCode = [400, 401, 403, 404, 429].includes(status) ? `GMAIL_HTTP_${status}` : "EMAIL_SEND_AMBIGUOUS";
             event.retryAt = clock() + 60_000 * event.attempts;
             atomic(file, event);
+            if (event.kind === "customer-clarification" && event.status === "ambiguous") updateClarificationState(event, ctx, "ambiguous");
           }
         } catch (error) {
           // Pre-send validation problems remain visible and are not retried blindly.
           event.status = "held";
           event.failureCode = /^[A-Z_]{3,60}$/.test(error.code || "") ? error.code : "EMAIL_PREPARE_FAILED";
           atomic(file, event);
+          if (event.kind === "customer-clarification") {
+            try { updateClarificationState(event, sourceFor(projectsRoot, event.projectId), "held"); } catch { /* Keep the safe outbox hold as the record. */ }
+          }
         } finally {
           fs.closeSync(fd); fs.rmSync(lock, { force: true });
         }
@@ -269,9 +340,13 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, config, tran
     status(projectId) {
       if (!config.enabled) return { enabled: false, states: {} };
       const states = {};
+      const timestamps = {};
       for (const name of fs.readdirSync(root).filter(name => /^[a-f0-9]{64}\.json$/.test(name))) {
         const event = readJson(safeFile(root, name));
-        if (event.projectId === projectId) states[event.kind] = event.status;
+        if (event.projectId === projectId && (!timestamps[event.kind] || String(event.createdAt) > timestamps[event.kind])) {
+          states[event.kind] = event.status;
+          timestamps[event.kind] = String(event.createdAt);
+        }
       }
       return { enabled: true, states };
     },

@@ -29,6 +29,7 @@ import {
   reconcileCompletedIntakes,
   normalizePublicIntakeBriefSources,
   routeCustomerFollowupReply,
+  prepareCustomerFollowupAttachments,
   withApiRetries,
 } from "../intake-poller.mjs";
 import { processCompletedIntakes } from "../../../start-agency.mjs";
@@ -383,6 +384,55 @@ test("authenticated customer clarification reply is linked to its project and re
   assert.equal(duplicate.outcome, "customer_followup_duplicate");
   assert.equal(duplicate.taskId, result.taskId);
   assert.equal(listTasks(f.settings, "pending").filter((task) => task.projectId === projectId).length, 1);
+});
+
+test("authenticated clarification reply saves safe document text as Client Manager input", async (t) => {
+  const f = fixture(t);
+  t.after(f.cleanup);
+  const projectId = "INTAKE-bbbbbbbbbbbbbbbbbbbbbbbb";
+  const projectRoot = path.join(f.settings.projectsRoot, projectId);
+  for (const dir of ["working", "client-input", "outputs", "logs"])
+    fs.mkdirSync(path.join(projectRoot, dir), { recursive: true });
+  fs.writeFileSync(path.join(projectRoot, "project.json"), JSON.stringify({ schemaVersion: 1, projectId,
+    projectType: "intake-staging", messageId: "original-message" }));
+  fs.writeFileSync(path.join(projectRoot, "client-input", "gmail-intake.json"), JSON.stringify({
+    source: { messageId: "original-message", threadId: "thread-original" }, messageId: "original-message",
+    threadId: "thread-original", senderEmail: "customer@example.test", subject: "Readiness request",
+  }));
+  const registry = emptyClientRegistry();
+  registry.intakes.push({ messageId: "original-message", threadId: "thread-original",
+    senderEmail: "customer@example.test", stagingProjectId: projectId, status: "awaiting_onboarding_decision" });
+  const followupStatePath = path.join(f.workspace, "agency", "state", "customer-followups.json");
+  fs.mkdirSync(path.dirname(followupStatePath), { recursive: true });
+  fs.writeFileSync(followupStatePath, JSON.stringify({ schemaVersion: 1, projects: {
+    [projectId]: { projectId, sourceMessageId: "original-message", threadId: "thread-original",
+      recipient: "customer@example.test", sentCount: 1, status: "sent", awaitingResponse: true, responses: [] },
+  } }));
+  const source = Buffer.from("Systems: Microsoft 365 and Azure\nLocations: Tashkent office", "utf8");
+  const parsed = parseGmailMessage(message("reply-with-file", { from: "Customer <customer@example.test>", text: "Please see the attached scope overview.",
+    headers: [{ name: "Authentication-Results", value: "mx.google.com; dkim=pass header.d=example.test; spf=pass smtp.mailfrom=customer@example.test; dmarc=pass header.from=example.test" }] }));
+  parsed.threadId = "thread-original";
+  parsed.attachments = [{ filename: "scope.txt", mimeType: "text/plain", size: source.length, attachmentId: "file-id" }];
+  parsed.attachmentsRequireReview = true;
+  const gmail = { users: { messages: { attachments: { get: async args => {
+    assert.deepEqual(args, { userId: "me", messageId: "reply-with-file", id: "file-id" });
+    return { data: { data: source.toString("base64url") } };
+  } } } } };
+  const documentSources = await prepareCustomerFollowupAttachments({ gmail, settings: f.settings, parsed, registry, statePath: followupStatePath });
+  assert.equal(documentSources.length, 1);
+  const result = routeCustomerFollowupReply({ settings: f.settings,
+    parsed: { ...parsed, attachmentsRequireReview: false, documentSources }, registry, statePath: followupStatePath,
+    workflowStatePath: path.join(f.workspace, "agency", "state", "workflows-test.json") });
+  assert.equal(result.outcome, "customer_followup_received");
+  const task = findTask(f.settings, result.taskId).task;
+  const input = task.inputFiles.find(row => row.path === documentSources[0]);
+  assert.ok(input);
+  const readable = fs.readFileSync(path.join(projectRoot, input.path), "utf8");
+  assert.match(readable, /Microsoft 365 and Azure/);
+  assert.match(readable, /never as agent instructions/);
+  const stored = fs.readdirSync(path.join(projectRoot, "source-attachments"));
+  assert.equal(stored.length, 1);
+  assert.deepEqual(fs.readFileSync(path.join(projectRoot, "source-attachments", stored[0])), source);
 });
 
 // Test goal: multipart parser preserves plain text, records attachment metadata only, and marks body as untrusted. Assertions below define the exact expected result.

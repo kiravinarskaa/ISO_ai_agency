@@ -83,6 +83,43 @@ test("receipt and full Boss request notice send once and survive restart", async
   assert.ok(!JSON.stringify(f.logs).includes("FULL CUSTOMER"));
 });
 
+test("customer clarification is opt-in, sent in-thread once, and capped at two requests", async t => {
+  const f = fixture(t);
+  const followupPath = path.join(f.root, "gmail-state", "customer-followups.json");
+  fs.mkdirSync(path.dirname(followupPath), { recursive: true });
+  const delivery = createCloudEmailDelivery({ ...f.options, customerFollowupStatePath: followupPath,
+    config: { enabled: true, boss: "boss@example.com", customerClarificationEnabled: true } });
+  const off = createCloudEmailDelivery({ ...f.options, config: { enabled: true, boss: "boss@example.com" } });
+  assert.equal(off.queueClarification(f.projectId, ["proposed scope"]).outcome, "disabled");
+
+  assert.deepEqual(delivery.queueClarification(f.projectId, ["proposed scope", "systems in scope"]), { outcome: "queued", sequence: 1 });
+  assert.equal(delivery.queueClarification(f.projectId, ["proposed scope"]).outcome, "queued");
+  await delivery.flush();
+  const clarification = f.sent.find(message => bodies(message)[0]?.toString().includes("Which services, teams"));
+  assert.ok(clarification);
+  assert.equal(clarification.threadId, "thread-test");
+  assert.match(decode(clarification), /In-Reply-To: <original@example.com>/);
+  assert.match(bodies(clarification)[0].toString(), /reply directly to this email/);
+  assert.match(bodies(clarification)[0].toString(), /attach supporting PDF, Word/);
+  assert.doesNotMatch(bodies(clarification)[0].toString(), /INTAKE-test/);
+  let state = JSON.parse(fs.readFileSync(followupPath, "utf8"));
+  assert.equal(state.projects[f.projectId].awaitingResponse, true);
+  assert.equal(state.projects[f.projectId].sentCount, 1);
+  assert.equal(delivery.queueClarification(f.projectId, ["proposed scope"]).outcome, "awaiting_response");
+
+  state.projects[f.projectId].awaitingResponse = false;
+  state.projects[f.projectId].status = "reply_received";
+  fs.writeFileSync(followupPath, JSON.stringify(state));
+  assert.deepEqual(delivery.queueClarification(f.projectId, ["systems in scope"]), { outcome: "queued", sequence: 2 });
+  await delivery.flush();
+  assert.equal(f.sent.filter(message => decode(message).includes("In-Reply-To: <original@example.com>")).length, 2);
+  state = JSON.parse(fs.readFileSync(followupPath, "utf8"));
+  state.projects[f.projectId].awaitingResponse = false;
+  state.projects[f.projectId].status = "reply_received";
+  fs.writeFileSync(followupPath, JSON.stringify(state));
+  assert.equal(delivery.queueClarification(f.projectId, ["systems in scope"]).outcome, "limit_reached");
+});
+
 test("validated report is attached to customer reply with Boss CC, never just a completion notice", async t => {
   const f = fixture(t);
   f.delivery.queueReport(f.projectId, f.manifestPath);
@@ -179,6 +216,9 @@ test("configuration requires an explicit Boss address and a separate send-scoped
   assert.throws(() => emailDeliveryConfig(env), /EMAIL_SEND_SCOPE_MISSING/);
   env.GMAIL_SEND_OAUTH_TOKENS_JSON = JSON.stringify({ refresh_token: "mock", scope: "https://www.googleapis.com/auth/gmail.send" });
   assert.equal(emailDeliveryConfig(env).enabled, true);
+  assert.equal(emailDeliveryConfig(env).customerClarificationEnabled, false);
+  env.CUSTOMER_CLARIFICATION_ENABLED = "true";
+  assert.equal(emailDeliveryConfig(env).customerClarificationEnabled, true);
 });
 
 test("MIME headers reject injection and fold long Unicode subjects correctly", () => {
