@@ -85,6 +85,11 @@ test("receipt and full Boss request notice send once and survive restart", async
 
 test("customer clarification is opt-in, sent in-thread once, and capped at two requests", async t => {
   const f = fixture(t);
+  f.source.deterministicClassification.category = "general_inquiry";
+  fs.writeFileSync(f.sourcePath, JSON.stringify(f.source));
+  fs.writeFileSync(path.join(f.projectRoot, "working/client-brief.json"), JSON.stringify({
+    project_id: f.projectId, intake_classification: { category: "new_client_request" },
+  }));
   const followupPath = path.join(f.root, "gmail-state", "customer-followups.json");
   fs.mkdirSync(path.dirname(followupPath), { recursive: true });
   const delivery = createCloudEmailDelivery({ ...f.options, customerFollowupStatePath: followupPath,

@@ -204,8 +204,13 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFoll
       if (!config.enabled || config.customerClarificationEnabled !== true) return { outcome: "disabled" };
       const ctx = sourceFor(projectsRoot, projectId);
       if (ctx.source.senderAuthenticationVerified !== true ||
-          ctx.source.deterministicClassification?.category !== "new_client_request" ||
           !/^<[^<>\s\r\n]{1,250}>$/.test(ctx.source.rfcMessageId || "")) fail("EMAIL_CLARIFICATION_SOURCE_INVALID");
+      // The source's deterministic category is only an initial screen. The
+      // Client Manager's validated brief is the current classification after
+      // language-aware review and is also checked by evaluatePublicPreliminary.
+      const brief = readJson(safeFile(ctx.projectRoot, "working/client-brief.json"));
+      if (brief?.intake_classification?.category !== "new_client_request")
+        fail("EMAIL_CLARIFICATION_CLASSIFICATION_INVALID");
       const email = composeCustomerClarification({ projectId, subject: ctx.source.subject, missingInformation });
       const state = followupState();
       if (state.schemaVersion !== 1 || !state.projects || typeof state.projects !== "object") fail("EMAIL_FOLLOWUP_STATE_INVALID");
