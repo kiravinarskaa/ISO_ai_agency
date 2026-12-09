@@ -45,6 +45,11 @@ const WORKER_STATE_DIR = path.join(PROJECTS_DIR, ".worker-state");
 const GMAIL_STATE_DIR = path.join(WORKER_STATE_DIR, "gmail");
 const TASK_TAB = "Task Ledger";
 const OUTPUT_TAB = "Run Outputs";
+const COUNCIL_ACTIVITY_TAB = "Council Activity";
+const COUNCIL_ACTIVITY_HEADERS = [
+  "Project ID", "Parent Task ID", "Timestamp", "Phase", "Status",
+  "Reviewer", "Model Count", "Outcome Code", "Input Report SHA-256", "Revised Report SHA-256",
+];
 const configuredPollMs = Number(process.env.WORKER_POLL_MS || 15_000);
 const POLL_MS = Number.isFinite(configuredPollMs)
   ? Math.max(5_000, configuredPollMs)
@@ -384,6 +389,35 @@ async function saveFinalReport(sheets, task, projectId, manifestPath) {
   return true;
 }
 
+async function recordCouncilActivity(sheets, parent, projectId, event) {
+  const safe = (value, max = 120) => sanitizeDiagnostic(String(value || "")).slice(0, max);
+  const row = [
+    projectId,
+    parent.taskId,
+    event.timestamp || new Date().toISOString(),
+    safe(event.phase || "council_event"),
+    safe(event.status || "unknown"),
+    safe(event.reviewer || ""),
+    Number.isInteger(event.modelCount) ? event.modelCount : "",
+    safe(event.code || ""),
+    /^[a-f0-9]{64}$/i.test(event.inputHash || "") ? event.inputHash : "",
+    /^[a-f0-9]{64}$/i.test(event.revisedHash || "") ? event.revisedHash : "",
+  ];
+  workerLog("[LLM Council] project " + projectId + " · " + row[3] + " · " + row[4] +
+    (row[5] ? " · " + row[5] : "") + (row[7] ? " · " + row[7] : ""));
+  try {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: spreadsheetId(),
+      range: quotedTab(COUNCIL_ACTIVITY_TAB) + "!A:J",
+      valueInputOption: "RAW",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: [row] },
+    });
+  } catch {
+    workerLog("[LLM Council] Activity could not be written to the Google Sheet.");
+  }
+}
+
 async function blockQueuedStages(sheets, stages, reason) {
   for (const task of stages.values()) {
     if (task.status !== "Queued") continue;
@@ -530,10 +564,18 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
       projectId,
       councilReportRevision: true,
       onProgress: (progress) => updateEmailProgress(sheets, stages, progress),
+      onCouncilProgress: (event) => recordCouncilActivity(sheets, parent, projectId, event),
     });
     const reportSaved = result.manifest.finalStatus === "completed"
       ? await saveFinalReport(sheets, parent, projectId, result.manifestPath)
       : false;
+    if (process.env.LLM_COUNCIL_ENABLED === "true" && result.manifest.finalStatus === "completed") {
+      await recordCouncilActivity(sheets, parent, projectId, {
+        phase: "report_ready",
+        status: "ready_for_delivery",
+        timestamp: new Date().toISOString(),
+      });
+    }
     if (reportSaved) {
       const projectManager = stages.get("project-manager");
       projectManager.resultLink = "https://docs.google.com/spreadsheets/d/" +
@@ -551,10 +593,36 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
     }
     await updateTask(sheets, parent);
     if (result.manifest.finalStatus === "completed" && emailDelivery?.enabled) {
-      try { emailDelivery.queueReport(projectId, result.manifestPath); }
-      catch (error) { workerLog(`Report delivery held; ${error.code || "EMAIL_REPORT_INVALID"}.`); }
+      try {
+        emailDelivery.queueReport(projectId, result.manifestPath);
+        await recordCouncilActivity(sheets, parent, projectId, {
+          phase: "customer_report_delivery",
+          status: "queued",
+          timestamp: new Date().toISOString(),
+        });
+      } catch (error) {
+        workerLog(`Report delivery held; ${error.code || "EMAIL_REPORT_INVALID"}.`);
+        await recordCouncilActivity(sheets, parent, projectId, {
+          phase: "customer_report_delivery",
+          status: "held",
+          code: error.code || "EMAIL_REPORT_INVALID",
+          timestamp: new Date().toISOString(),
+        });
+      }
       await flushEmailDelivery();
       await recordEmailDelivery(sheets, projectId);
+      const deliveryStatus = emailDelivery.status(projectId).states["customer-report"] || "not queued";
+      await recordCouncilActivity(sheets, parent, projectId, {
+        phase: "customer_report_delivery",
+        status: deliveryStatus,
+        timestamp: new Date().toISOString(),
+      });
+    } else if (result.manifest.finalStatus === "completed" && process.env.LLM_COUNCIL_ENABLED === "true") {
+      await recordCouncilActivity(sheets, parent, projectId, {
+        phase: "customer_report_delivery",
+        status: "not_enabled",
+        timestamp: new Date().toISOString(),
+      });
     }
     workerLog(`Email assessment finished; project ${projectId}; outcome ${result.manifest.finalStatus}.`);
     return result.manifest.finalStatus === "completed";
@@ -758,6 +826,7 @@ server.listen(port, "0.0.0.0", async () => {
     const sheets = await makeSheetsClient();
     await ensureTab(sheets, TASK_TAB, TASK_HEADERS);
     await ensureOutputsTab(sheets);
+    await ensureTab(sheets, COUNCIL_ACTIVITY_TAB, COUNCIL_ACTIVITY_HEADERS);
     if (emailDelivery?.enabled) await ensureTab(sheets, EMAIL_STATUS_TAB, EMAIL_STATUS_HEADERS);
     console.log("Google Sheet queue connected; checking for queued work.");
     if (process.env.EMAIL_INTAKE_ENABLED === "true") {
