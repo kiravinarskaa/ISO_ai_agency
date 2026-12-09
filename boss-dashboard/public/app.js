@@ -12,7 +12,15 @@ const EMPLOYEES = [
 ];
 const STATUSES = ["Queued", "In Progress", "Blocked", "Completed"];
 const PRIORITIES = ["Low", "Normal", "High", "Urgent"];
-const state = { tasks: [], conversationId: getConversationId("pm"), refreshing: false };
+const state = {
+  tasks: [],
+  councilEvents: [],
+  councilConnected: true,
+  councilRefreshing: false,
+  councilUpdatedAt: 0,
+  conversationId: getConversationId("pm"),
+  refreshing: false,
+};
 const $ = (selector) => document.querySelector(selector);
 
 function updateRunModeForm() {
@@ -267,6 +275,61 @@ function renderReports() {
   ).join("");
 }
 
+function renderCouncilActivity() {
+  const host = $("#council-activity");
+  if (!state.councilEvents.length) {
+    host.innerHTML = '<div class="empty-state">' +
+      (state.councilConnected ? "No Council report revisions recorded yet." : "Council activity is unavailable while the Google Sheet is disconnected.") +
+      "</div>";
+  } else {
+    host.innerHTML = state.councilEvents.map((event) => {
+      const details = [
+        event.projectId ? "Project " + event.projectId : "",
+        event.reviewer || "",
+        event.modelCount ? event.modelCount + " reviewer models" : "",
+        event.outcomeCode ? "Code " + event.outcomeCode : "",
+      ].filter(Boolean).join(" · ");
+      const hashes = event.inputHash || event.revisedHash
+        ? '<small class="council-hashes">Report fingerprints: ' +
+          escapeHtml((event.inputHash || "—").slice(0, 12)) + " → " +
+          escapeHtml((event.revisedHash || "—").slice(0, 12)) + "</small>"
+        : "";
+      return '<article class="council-event">' +
+        '<div class="council-event-top"><strong>' + escapeHtml(event.phase.replaceAll("_", " ")) +
+        '</strong><span class="status-pill ' + statusClass(event.status) + '">' +
+        escapeHtml(event.status.replaceAll("_", " ")) + "</span></div>" +
+        '<small>' + escapeHtml(details) + " · " + escapeHtml(formatDate(event.timestamp)) + "</small>" +
+        hashes + "</article>";
+    }).join("");
+  }
+  $("#council-updated").textContent = state.councilUpdatedAt
+    ? "Updated " + new Intl.DateTimeFormat("en", {
+        hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tashkent",
+      }).format(new Date(state.councilUpdatedAt))
+    : "Waiting for activity";
+}
+
+async function loadCouncilActivity(force = false) {
+  if (state.councilRefreshing) return;
+  if (!force && Date.now() - state.councilUpdatedAt < 30_000) return;
+  state.councilRefreshing = true;
+  try {
+    const result = await api("/api/council-activity");
+    state.councilEvents = result.events || [];
+    state.councilConnected = result.connected === true;
+    state.councilUpdatedAt = Date.now();
+  } catch (error) {
+    if (error.status !== 401) {
+      state.councilEvents = [];
+      state.councilConnected = false;
+      state.councilUpdatedAt = Date.now();
+    }
+  } finally {
+    state.councilRefreshing = false;
+    renderCouncilActivity();
+  }
+}
+
 function renderChat(messages) {
   const history = $("#chat-history");
   history.innerHTML = messages.map((message) => {
@@ -304,6 +367,7 @@ function renderAll() {
   renderEmployees();
   renderTasks();
   renderReports();
+  renderCouncilActivity();
 }
 
 async function loadTasks() {
@@ -385,6 +449,7 @@ $("#login-form").addEventListener("submit", async (event) => {
     $("#boss-password").value = "";
     setPage("dashboard");
     await loadTasks();
+    await loadCouncilActivity(true);
     await loadChat();
   } catch (error) {
     message.textContent = error.message;
@@ -504,6 +569,7 @@ api("/api/tasks").then(async (result) => {
   state.tasks = result.tasks;
   setPage("dashboard");
   renderAll();
+  await loadCouncilActivity(true);
   await loadChat();
 }).catch((error) => {
   if (error.status === 401 || error.status === 503) {
@@ -525,7 +591,7 @@ api("/api/tasks").then(async (result) => {
 // restoration. loadTasks prevents overlapping requests from these events.
 function refreshVisibleDashboard() {
   if (document.visibilityState === "hidden" || $("#dashboard-view").hidden) return;
-  return loadTasks();
+  return Promise.all([loadTasks(), loadCouncilActivity()]);
 }
 
 document.addEventListener("visibilitychange", refreshVisibleDashboard);
