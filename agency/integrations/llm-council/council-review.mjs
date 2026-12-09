@@ -81,7 +81,11 @@ async function requestCompletion({ apiKey, model, messages, maxTokens, fetchImpl
       throw Object.assign(new Error("OpenRouter returned no text"), {
         code: "OPENROUTER_EMPTY_RESPONSE",
       });
-    return text.trim().slice(0, MAX_REPORT_CHARS + 4000);
+    if (text.trim().length > MAX_REPORT_CHARS + 2000)
+      throw Object.assign(new Error("OpenRouter response exceeded the report limit"), {
+        code: "COUNCIL_OUTPUT_TOO_LARGE",
+      });
+    return text.trim();
   } catch (error) {
     if (error?.name === "AbortError")
       throw Object.assign(new Error("Council request timed out"), {
