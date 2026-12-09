@@ -22,3 +22,10 @@ Each report uses two calls per configured reviewer model (suggestions and anonym
 The full draft report is sent from Lightsail to OpenRouter and its selected providers when the feature is enabled. Email addresses and common formatted phone numbers are replaced with placeholders during review, then restored only if the chair preserves each placeholder exactly. Other business and customer information in the report is still shared externally.
 
 The revision state is saved at **/app/agency/projects/<projectId>/working/llm-council-revision.json**. The original report is preserved as **final-agency-report.pre-council-<hash>.md** when a revision is applied. API keys and raw prompts are not written to worker logs.
+
+
+## Observability
+
+When enabled for an eligible email-intake assessment, the worker logs each Council phase without logging report text, prompts, or credentials. The worker appends the same lifecycle events to the Google Sheet tab **Council Activity**. Rows include the project/task IDs, timestamp, phase, status, reviewer label, model count, safe outcome code, and input/revised report SHA-256 fingerprints.
+
+The authenticated Boss dashboard reads this activity tab and shows the latest 150 events, refreshing about every 30 seconds while the dashboard is open. The timeline covers independent reviews, peer reviews, chairman revision, report validation, whether the revision was applied, and customer report delivery status. Delivery remains separately recorded in **Email Delivery**. If the Google Sheet cannot accept an event, worker logs report that publication problem; report processing continues.
