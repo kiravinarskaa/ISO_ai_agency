@@ -424,7 +424,7 @@ async function processJob(sheets, job) {
           task.completionTime = new Date().toISOString();
         }
         await updateTask(sheets, task);
-        console.log("Agent update recorded:", progress.employeeId, task.status);
+        workerLog("Agent update recorded:", progress.employeeId, task.status);
       },
     });
 
@@ -441,13 +441,13 @@ async function processJob(sheets, job) {
       await blockQueuedStages(sheets, stages,
         "The full workflow ended " + result.manifest.finalStatus + ". Review agent stage rows and the project files.");
     }
-    console.log("Synthetic eight-agent job finished:", job.taskId, result.manifest.finalStatus);
+    workerLog("Synthetic eight-agent job finished:", job.taskId, result.manifest.finalStatus);
   } catch (error) {
     await blockQueuedStages(sheets, stages, error.message || "Cloud worker could not complete this job");
     job.status = "Blocked";
     job.blockerReason = sanitizeDiagnostic(error.message || "Cloud worker failed");
     await updateTask(sheets, job);
-    console.error("Synthetic job blocked:", job.taskId, error.code || "WORKER_ERROR");
+    workerLog("Synthetic job blocked:", job.taskId, error.code || "WORKER_ERROR");
   }
 }
 
@@ -465,9 +465,9 @@ function emailPaths() {
   };
 }
 
-function workerLog(message) {
+function workerLog(message, ...details) {
   // Keep terminal output useful while suppressing email addresses and content.
-  const safeMessage = sanitizeDiagnostic(message)
+  const safeMessage = sanitizeDiagnostic([message, ...details].join(" "))
     .replace(/https?:\/\/[^\s]+/gi, "[URL]")
     .replace(/\b\d{7,}\b/g, "[ID]");
   const secret = String(process.env.OPENJARVIS_TOOL_TOKEN || "");
@@ -593,7 +593,7 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
 async function processEmailIntake(sheets) {
   if (process.env.EMAIL_INTAKE_ENABLED !== "true") return;
   if (!process.env.GMAIL_OAUTH_CREDENTIALS_JSON || !process.env.GMAIL_OAUTH_TOKENS_JSON) {
-    console.error("Email intake is enabled but Gmail OAuth variables are missing; inbox polling skipped.");
+    workerLog("Email intake is enabled but Gmail OAuth variables are missing; inbox polling skipped.");
     return;
   }
   if (Date.now() - lastGmailPollAt < GMAIL_POLL_MS) return;
@@ -721,7 +721,7 @@ async function pollQueue(sheets) {
       for (const projectId of projectIds) await recordEmailDelivery(sheets, projectId);
     }
   } catch (error) {
-    console.error("Queue check failed:", sanitizeDiagnostic(error.message));
+    workerLog("Queue check failed:", sanitizeDiagnostic(error.message));
   } finally {
     busy = false;
   }
@@ -773,14 +773,14 @@ const server = http.createServer((request, response) => {
 
 const port = Number(process.env.PORT || 3000);
 server.listen(port, "0.0.0.0", async () => {
-  console.log("Cloud worker health endpoint listening on port " + port);
+  workerLog("Cloud worker health endpoint listening on port " + port);
   if (process.env.AGENT_WORKER_ENABLED !== "true") {
-    console.log("Agent processing is disabled. Set AGENT_WORKER_ENABLED=true to enable it.");
+    workerLog("Agent processing is disabled. Set AGENT_WORKER_ENABLED=true to enable it.");
     return;
   }
   const codexProvider = String(process.env.CODEX_PROVIDER || "openai").trim().toLowerCase();
   if (!["openai", "ollama", "groq"].includes(codexProvider)) {
-    console.error("Agent processing is disabled: CODEX_PROVIDER must be 'openai', 'ollama', or 'groq'.");
+    workerLog("Agent processing is disabled: CODEX_PROVIDER must be 'openai', 'ollama', or 'groq'.");
     return;
   }
   const remoteOllama = codexProvider === "ollama" && Boolean(String(process.env.OLLAMA_BASE_URL || "").trim());
@@ -788,7 +788,7 @@ server.listen(port, "0.0.0.0", async () => {
       (codexProvider === "openai" && !process.env.OPENAI_API_KEY) ||
       (codexProvider === "groq" && !process.env.GROQ_API_KEY) ||
       (remoteOllama && !process.env.OLLAMA_API_KEY)) {
-    console.error(codexProvider === "ollama"
+    workerLog(codexProvider === "ollama"
       ? remoteOllama
         ? "Agent processing is disabled: remote Ollama needs OLLAMA_BASE_URL, OLLAMA_API_KEY, and CODEX_MODEL."
         : "Agent processing is disabled: set CODEX_MODEL and run Ollama on this worker host."
@@ -804,12 +804,12 @@ server.listen(port, "0.0.0.0", async () => {
         stateRoot: path.join(WORKER_STATE_DIR, "email-delivery"),
         customerFollowupStatePath: path.join(GMAIL_STATE_DIR, "customer-followups.json"), config: deliveryConfig,
         log: result => workerLog(`Email ${result.kind}: ${result.status}${result.code ? " (" + result.code + ")" : ""}.`) });
-      console.log(deliveryConfig.enabled ? `Cloud email delivery enabled: customer receipt, Boss request details, and validated customer report with Boss CC; customer clarification ${deliveryConfig.customerClarificationEnabled ? "enabled" : "disabled"}.`
+      workerLog(deliveryConfig.enabled ? `Cloud email delivery enabled: customer receipt, Boss request details, and validated customer report with Boss CC; customer clarification ${deliveryConfig.customerClarificationEnabled ? "enabled" : "disabled"}.`
         : "Cloud email delivery disabled. Set EMAIL_DELIVERY_ENABLED=true and configure BOSS_EMAIL plus the separate Gmail sending grant.");
     } catch (error) {
-      console.error("Cloud email delivery disabled:", error.code || "EMAIL_CONFIG_INVALID");
+      workerLog("Cloud email delivery disabled:", error.code || "EMAIL_CONFIG_INVALID");
     }
-    console.log(usesDirectOllama()
+    workerLog(usesDirectOllama()
       ? "Agent executor: Ollama direct API; Node.js owns bounded file reads, validation and writes. No Codex sandbox required."
       : "Agent executor: Codex CLI with workspace sandbox.");
     await fs.mkdir(WORKER_STATE_DIR, { recursive: true });
@@ -818,17 +818,17 @@ server.listen(port, "0.0.0.0", async () => {
     await ensureTab(sheets, TASK_TAB, TASK_HEADERS);
     await ensureOutputsTab(sheets);
     if (emailDelivery?.enabled) await ensureTab(sheets, EMAIL_STATUS_TAB, EMAIL_STATUS_HEADERS);
-    console.log("Google Sheet queue connected; checking for queued work.");
+    workerLog("Google Sheet queue connected; checking for queued work.");
     if (process.env.EMAIL_INTAKE_ENABLED === "true") {
       if (!process.env.GMAIL_OAUTH_CREDENTIALS_JSON || !process.env.GMAIL_OAUTH_TOKENS_JSON) {
-        console.error("Email intake remains off: add the Gmail OAuth credentials and token JSON variables.");
+        workerLog("Email intake remains off: add the Gmail OAuth credentials and token JSON variables.");
       } else {
-        console.log("Read-only Gmail intake enabled; outbound delivery uses its separately configured sending grant.");
+        workerLog("Read-only Gmail intake enabled; outbound delivery uses its separately configured sending grant.");
       }
     }
     await pollQueue(sheets);
     setInterval(() => pollQueue(sheets), POLL_MS).unref();
   } catch (error) {
-    console.error("Worker setup failed:", sanitizeDiagnostic(error.message));
+    workerLog("Worker setup failed:", sanitizeDiagnostic(error.message));
   }
 });
