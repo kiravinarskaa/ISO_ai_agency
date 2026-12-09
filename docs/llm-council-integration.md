@@ -6,10 +6,10 @@ The Lightsail worker can run an LLM Council review for eligible, approved email-
 
 The feature is off by default. Set these values in the private worker environment to enable it:
 
-- \`LLM_COUNCIL_ENABLED=true\`
-- \`OPENROUTER_API_KEY=<your OpenRouter key>\`
-- \`LLM_COUNCIL_MODELS=<two to four OpenRouter model IDs, comma-separated>\`
-- \`LLM_COUNCIL_CHAIRMAN_MODEL=<OpenRouter model ID>\`
+- **LLM_COUNCIL_ENABLED** = true
+- **OPENROUTER_API_KEY** = your OpenRouter key
+- **LLM_COUNCIL_MODELS** = two to four OpenRouter model IDs, comma-separated
+- **LLM_COUNCIL_CHAIRMAN_MODEL** = an OpenRouter model ID
 
 Keep the API key in the private Lightsail worker environment. Do not commit it or put it in dashboard frontend configuration.
 
@@ -21,6 +21,6 @@ The Council receives a minimized brief containing the objective, scope, systems,
 
 The advisory result is saved privately at:
 
-\`/app/agency/projects/<projectId>/working/llm-council-review.json\`
+**/app/agency/projects/<projectId>/working/llm-council-review.json**
 
 An unchanged brief reuses its existing successful review. Raw prompts, API responses, and API keys are not written to worker logs. If Council configuration or an API request fails, the worker logs a safe error code and continues with the existing deterministic workflow.
