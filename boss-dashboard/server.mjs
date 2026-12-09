@@ -397,7 +397,7 @@ function startOfWeek(date = new Date()) {
   return todayKey(localDate);
 }
 
-async function answerFromTasks(question, selectedEmployee, tasks) {
+async function answerFromTasks(question, selectedEmployee, tasks, history = []) {
   const baseUrl = String(process.env.OPENJARVIS_BASE_URL || "").trim();
   const apiKey = String(process.env.OPENJARVIS_API_KEY || "").trim();
   const model = String(process.env.OPENJARVIS_MODEL || "").trim();
@@ -408,7 +408,7 @@ async function answerFromTasks(question, selectedEmployee, tasks) {
   try { base = new URL(baseUrl); } catch { throw new Error("OpenJarvis endpoint is invalid."); }
   if (
     base.protocol !== "http:" || base.hostname !== "172.17.0.1" ||
-    base.port !== "8000" || base.pathname.replace(/\\/+$/, "") !== "/v1" ||
+    base.port !== "8000" || base.pathname !== "/v1" ||
     base.username || base.password || base.search || base.hash
   ) throw new Error("OpenJarvis must use the private Lightsail Docker bridge endpoint.");
 
@@ -435,6 +435,11 @@ async function answerFromTasks(question, selectedEmployee, tasks) {
     taskContext = JSON.stringify(records);
   }
 
+  const transcript = (Array.isArray(history) ? history : []).slice(-10)
+    .map((item) => ({
+      role: item.speaker === "Boss" ? "user" : "assistant",
+      content: String(item.message || "").slice(0, 2000),
+    }));
   const messages = [
     {
       role: "system",
@@ -448,10 +453,11 @@ async function answerFromTasks(question, selectedEmployee, tasks) {
         records.length < relevant.length ? "The task list was truncated to the 80-record and 40,000-character limits." : "",
       ].filter(Boolean).join("\n\n"),
     },
+    ...transcript,
     { role: "user", content: question },
   ];
 
-  const endpoint = new URL(base.href.replace(/\\/+$/, "") + "/chat/completions");
+  const endpoint = new URL(base.href + "/chat/completions");
   const response = await fetch(endpoint, {
     method: "POST",
     redirect: "error",
@@ -720,7 +726,9 @@ async function handleApi(request, response, url) {
     }
     let answer;
     try {
-      answer = await answerFromTasks(question, employeeId, await getTasks());
+      answer = await answerFromTasks(
+        question, employeeId, await getTasks(), await getChatHistory(conversationId),
+      );
     } catch (error) {
       console.error("OpenJarvis chat failed:", error.message);
       json(response, 503, { error: "Team chat is unavailable. Check OpenJarvis configuration and service logs." });
