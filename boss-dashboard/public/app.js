@@ -551,7 +551,7 @@ $("#chat-history").addEventListener("click", async (event) => {
     });
     button.textContent = "Queued";
     showNotice("Added as a separate queued task for " + employeeName(employeeId) +
-      ". This does not interrupt current work.", "warning");
+      ". This does not interrupt active work; manual assignments are not auto-run yet.", "warning");
     await loadTasks();
   } catch (error) {
     showError(error.message);
