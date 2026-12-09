@@ -57,6 +57,11 @@ const EMAIL_STATUS_TAB = "Email Delivery";
 const EMAIL_STATUS_HEADERS = ["Project ID", "Customer receipt", "Boss intake notice", "Customer report (Boss CC)", "Updated At"];
 const emailStatusCache = new Map();
 
+// Bounded, sanitized application events for the authenticated OpenJarvis tool.
+// This intentionally does not read Docker stdout/stderr or host log files.
+const OPENJARVIS_EVENT_LIMIT = 200;
+const openJarvisWorkerEvents = [];
+
 async function flushEmailDelivery() {
   if (!emailDelivery?.enabled) return;
   try { await emailDelivery.flush(); }
@@ -462,7 +467,14 @@ function emailPaths() {
 
 function workerLog(message) {
   // Keep terminal output useful while suppressing email addresses and content.
-  console.log("[email worker]", sanitizeDiagnostic(message));
+  const safeMessage = sanitizeDiagnostic(message)
+    .replace(/https?:\/\/[^\s]+/gi, "[URL]")
+    .replace(/\b\d{7,}\b/g, "[ID]");
+  const secret = String(process.env.OPENJARVIS_TOOL_TOKEN || "");
+  const redactedMessage = secret ? safeMessage.split(secret).join("[REDACTED]") : safeMessage;
+  openJarvisWorkerEvents.push({ timestamp: new Date().toISOString(), message: redactedMessage });
+  if (openJarvisWorkerEvents.length > OPENJARVIS_EVENT_LIMIT) openJarvisWorkerEvents.shift();
+  console.log("[email worker]", redactedMessage);
 }
 
 async function ensureEmailTaskRow(sheets, queuedTask) {
@@ -716,9 +728,43 @@ async function pollQueue(sheets) {
 }
 
 const server = http.createServer((request, response) => {
-  if (request.method === "GET" && request.url === "/health") {
-    response.writeHead(200, { "Content-Type": "application/json" });
+  const url = new URL(request.url || "/", "http://worker.local");
+  if (request.method === "GET" && url.pathname === "/health") {
+    response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     response.end(JSON.stringify({ ok: true, workerEnabled: process.env.AGENT_WORKER_ENABLED === "true" }));
+    return;
+  }
+  if (url.pathname === "/internal/openjarvis/worker-logs") {
+    if (request.method !== "GET") {
+      response.writeHead(405, { Allow: "GET", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({ error: "Method not allowed" }));
+      return;
+    }
+    const expectedToken = String(process.env.OPENJARVIS_TOOL_TOKEN || "");
+    const supplied = Buffer.from(String(request.headers.authorization || ""));
+    const expected = Buffer.from(expectedToken ? "Bearer " + expectedToken : "");
+    if (!expectedToken || supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+      response.writeHead(expectedToken ? 401 : 503, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(JSON.stringify({ error: expectedToken ? "Unauthorized" : "Worker log tool is not configured" }));
+      return;
+    }
+    const requestedLimit = Number(url.searchParams.get("limit") || "25");
+    const limit = Number.isInteger(requestedLimit) ? Math.min(100, Math.max(1, requestedLimit)) : 25;
+    response.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    response.end(JSON.stringify({
+      events: openJarvisWorkerEvents.slice(-limit),
+      available: openJarvisWorkerEvents.length,
+      limit,
+      source: "sanitized worker application events",
+    }));
     return;
   }
   response.writeHead(404);
