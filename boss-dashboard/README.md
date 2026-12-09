@@ -22,6 +22,7 @@ The application reads the existing eight-column `Ledger` as a read-only view of 
 - `Run Outputs` — final report data from completed worker runs.
 - `Dashboard Archives` — run visibility archive/unarchive events.
 - `Email Delivery` — separate cloud delivery statuses when email delivery is configured.
+- `Council Activity` — append-only report revision phases, validation results, fingerprints, and customer report delivery status when the optional Council is enabled. The authenticated dashboard Reports area shows the latest Council events.
 
 Do not rename/reorder existing tab headers after the application connects. `Task Ledger`, agency `Ledger`, and `Run Outputs` represent different records and should not be treated as interchangeable.
 
