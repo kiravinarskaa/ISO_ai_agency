@@ -36,7 +36,7 @@
           <a class="nav-link" href="#tasks">Task board</a>
           <a class="nav-link" href="#employees">Employees</a>
           <a class="nav-link" href="#reports">Reports</a>
-          <a class="nav-link" href="#chat">Ask the PM</a>
+          <a class="nav-link" href="#chat">Team chat</a>
         </nav>
         <div class="sidebar-bottom">
           <span class="connection-dot"></span>
@@ -132,12 +132,12 @@
 
         <section id="chat" class="section-block">
           <div class="section-heading">
-            <div><p class="eyebrow">DATA-GROUNDED CHAT</p><h2>Ask the team</h2></div>
+            <div><p class="eyebrow">TEAM CHAT</p><h2>Talk with the team</h2></div>
           </div>
           <div class="chat-panel">
             <div class="chat-controls">
               <label>Chat with<select id="chat-employee"><option value="">Project Manager</option></select></label>
-              <span class="muted">Answers use task records in the Sheet.</span>
+              <span class="muted">OpenJarvis chat is read-only. Use “Queue as task” to add a separate manual assignment.</span>
             </div>
             <div id="chat-history" class="chat-history" aria-live="polite"></div>
             <form id="chat-form" class="chat-form">
@@ -149,7 +149,7 @@
         </section>
 
         <footer class="app-footer">
-          Task records and chat history are stored in the linked Google Sheet. Employee statuses reflect recorded work.
+          Task records and chat history are stored in the linked Google Sheet. Chat cannot change work; queued assignments do not interrupt active work.
         </footer>
       </section>
     </div>
