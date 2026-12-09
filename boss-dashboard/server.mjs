@@ -22,6 +22,11 @@ const EMPLOYEES = [
 const TASK_TAB = "Task Ledger";
 const CHAT_TAB = "Chat History";
 const EXECUTION_LEDGER_TAB = "Ledger";
+const COUNCIL_ACTIVITY_TAB = "Council Activity";
+const COUNCIL_ACTIVITY_HEADERS = [
+  "Project ID", "Parent Task ID", "Timestamp", "Phase", "Status",
+  "Reviewer", "Model Count", "Outcome Code", "Input Report SHA-256", "Revised Report SHA-256",
+];
 const TASK_HEADERS = [
   "Task ID", "Timestamp", "Assigned By", "Agent Name", "Task Description",
   "Priority", "Status", "Output / Result Link", "Completion Time", "Title",
@@ -213,6 +218,26 @@ async function getTasks() {
       };
     })
     .sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
+}
+
+async function getCouncilActivity() {
+  const rows = await readRows(COUNCIL_ACTIVITY_TAB, COUNCIL_ACTIVITY_HEADERS);
+  return rows
+    .filter((row) => row.cells[0] && row.cells[3])
+    .slice(-150)
+    .reverse()
+    .map((row) => ({
+      projectId: row.cells[0],
+      parentTaskId: row.cells[1],
+      timestamp: row.cells[2],
+      phase: row.cells[3],
+      status: row.cells[4],
+      reviewer: row.cells[5],
+      modelCount: row.cells[6],
+      outcomeCode: row.cells[7],
+      inputHash: row.cells[8],
+      revisedHash: row.cells[9],
+    }));
 }
 
 async function writeTask(task, rowNumber) {
@@ -517,6 +542,21 @@ async function handleApi(request, response, url) {
 
   if (url.pathname === "/api/employees" && request.method === "GET") {
     json(response, 200, { employees: EMPLOYEES });
+    return;
+  }
+
+  if (url.pathname === "/api/council-activity" && request.method === "GET") {
+    const missing = missingSheetSettings();
+    if (missing.length) {
+      json(response, 200, { events: [], connected: false });
+      return;
+    }
+    try {
+      json(response, 200, { events: await getCouncilActivity(), connected: true });
+    } catch (error) {
+      console.warn("Google Sheet Council activity is unavailable:", error.message);
+      json(response, 200, { events: [], connected: false });
+    }
     return;
   }
 
