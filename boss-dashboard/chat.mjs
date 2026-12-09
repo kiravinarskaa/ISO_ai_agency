@@ -34,16 +34,25 @@ export async function answerFromTasks(question, selectedEmployee, tasks, history
   if (!prompt || prompt.length > MAX_CHAT_TEXT)
     throw new Error(`Chat message must contain 1–${MAX_CHAT_TEXT} characters.`);
 
-  const baseUrl = String(env.OLLAMA_BASE_URL || "").trim();
-  const apiKey = String(env.OLLAMA_API_KEY || "").trim();
-  const model = String(env.DASHBOARD_CHAT_MODEL || env.CODEX_MODEL || "").trim();
+  const openJarvisBase = String(env.OPENJARVIS_BASE_URL || "").trim();
+  const baseUrl = openJarvisBase || String(env.OLLAMA_BASE_URL || "").trim();
+  const apiKey = openJarvisBase
+    ? String(env.OPENJARVIS_API_KEY || "").trim()
+    : String(env.OLLAMA_API_KEY || "").trim();
+  const model = String(env.OPENJARVIS_MODEL || env.DASHBOARD_CHAT_MODEL || env.CODEX_MODEL || "").trim();
   if (!baseUrl || !apiKey || !model)
-    throw new Error("AI chat is not configured. Set OLLAMA_BASE_URL, OLLAMA_API_KEY, and DASHBOARD_CHAT_MODEL.");
+    throw new Error("AI chat is not configured. Set the OpenJarvis or Ollama endpoint, key, and model.");
 
   let base;
-  try { base = new URL(baseUrl); } catch { throw new Error("OLLAMA_BASE_URL must be a valid HTTPS URL."); }
-  if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash)
-    throw new Error("OLLAMA_BASE_URL must be HTTPS and cannot contain credentials or query parameters.");
+  try { base = new URL(baseUrl); } catch { throw new Error("The AI chat endpoint must be a valid URL."); }
+  const privateOpenJarvisEndpoint = Boolean(openJarvisBase) &&
+    base.protocol === "http:" && base.hostname === "172.17.0.1" &&
+    base.port === "8000" && base.pathname.replace(/\\/+$/, "") === "/v1";
+  if (
+    (base.protocol !== "https:" && !privateOpenJarvisEndpoint) ||
+    base.username || base.password || base.search || base.hash
+  )
+    throw new Error("AI chat must use HTTPS, except for the configured private OpenJarvis bridge endpoint.");
 
   const inScope = (Array.isArray(tasks) ? tasks : []).filter((task) =>
     !selectedEmployee || selectedEmployee === "project-manager" || task.employeeId === selectedEmployee,
