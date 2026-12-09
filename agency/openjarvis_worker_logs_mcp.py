@@ -63,7 +63,7 @@ def worker_events(limit):
         info = TOKEN_FILE.stat()
     except OSError:
         raise RuntimeError("Worker tool token file is missing or unreadable.")
-    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
         raise RuntimeError("Worker tool token file must be owned by this user and mode 0600.")
     token = TOKEN_FILE.read_text(encoding="utf-8").strip()
     if len(token) < 32:
@@ -100,7 +100,7 @@ def handle(message):
     if method == "notifications/initialized" or method == "notifications/cancelled":
         return None
     if method == "initialize":
-        requested = message.get("params", {}).get("protocolVersion", "")
+        requested = (message.get("params") or {}).get("protocolVersion", "")
         version = requested if requested in SUPPORTED_PROTOCOLS else "2024-11-05"
         return rpc_result(request_id, {
             "protocolVersion": version,
