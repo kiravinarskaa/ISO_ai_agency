@@ -37,7 +37,6 @@ import {
   reservePublicExecution,
   withPublicIntakeSlot,
 } from "./integrations/gmail/public-intake-policy.mjs";
-import { reviewClientBriefWithCouncil } from "./integrations/llm-council/council-review.mjs";
 
 const AGENCY_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_DIR = path.dirname(AGENCY_DIR);
@@ -524,23 +523,12 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
   parent.blockerReason = "";
   await updateTask(sheets, parent);
 
-  const councilReview = await reviewClientBriefWithCouncil({
-    projectId,
-    brief,
-    publicRecord,
-    outputPath: path.join(projectRoot, "working", "llm-council-review.json"),
-  });
-  if (councilReview.status === "completed") {
-    workerLog("LLM Council advisory review completed; " + councilReview.modelCount + " models reviewed the minimized intake brief.");
-  } else if (councilReview.status === "unavailable") {
-    workerLog("LLM Council advisory review unavailable (" + councilReview.code + "); continuing with deterministic workflow.");
-  }
-
   const stages = await createEmployeeRows(sheets, parent, projectId, "email-intake-eight-agent");
   try {
     const result = await runDemo({
       workspaceRoot: WORKSPACE_DIR,
       projectId,
+      councilReportRevision: true,
       onProgress: (progress) => updateEmailProgress(sheets, stages, progress),
     });
     const reportSaved = result.manifest.finalStatus === "completed"
