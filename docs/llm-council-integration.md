@@ -1,6 +1,8 @@
-# Optional LLM Council review
+# Optional LLM Council report revision
 
-The Lightsail worker can run an LLM Council review for eligible, approved email-intake projects before the employee workflow starts. The Council is advisory: it does not approve onboarding, change deterministic eligibility checks, or send customer email.
+The Lightsail worker can use the Council to revise the final Markdown report for an eligible, approved email-intake assessment. It runs after the eight employees complete and before the worker validates the report and creates the customer DOCX. The generic Task Ledger workflow does not run this feature.
+
+The Council is an editor, not a replacement for the specialists. It receives the completed report, proposes conservative edits, cross-reviews anonymous suggestions, and has a chair produce one revised Markdown draft. The draft must pass the existing deterministic report checks, including required sections, management-report fields, and observed employee statuses. If it fails validation or Council is unavailable, the original validated report remains in use. When a revision is applied, the original Markdown is preserved beside it with a pre-council filename; the DOCX is then built from the revised report.
 
 ## Configuration
 
@@ -13,14 +15,10 @@ The feature is off by default. Set these values in the private worker environmen
 
 Keep the API key in the private Lightsail worker environment. Do not commit it or put it in dashboard frontend configuration.
 
-For each eligible project the Council makes two calls per configured reviewer model (independent opinion and anonymous peer review), plus one chair call. Each request has a bounded output size and 45-second timeout. OpenRouter and its selected model providers may charge for usage.
+Each report uses two calls per configured reviewer model (suggestions and anonymous peer review), plus one chair call: 5–9 model requests. The draft is limited to 30,000 characters; longer reports continue without Council revision. Requests have a 45-second timeout and bounded outputs. OpenRouter and selected model providers may charge for usage.
 
 ## Data and output
 
-The Council receives a minimized brief containing the objective, scope, systems, locations, selected facts, missing-information fields, and a source-backed fact count. Sender identity, attachments, source paths, and email body are excluded; email addresses and phone numbers in selected text are redacted. The remaining business context is still customer information and is sent from Lightsail to OpenRouter and the selected providers when the feature is enabled.
+The full draft report is sent from Lightsail to OpenRouter and its selected providers when the feature is enabled. Email addresses and common formatted phone numbers are replaced with placeholders during review, then restored only if the chair preserves each placeholder exactly. Other business and customer information in the report is still shared externally.
 
-The advisory result is saved privately at:
-
-**/app/agency/projects/<projectId>/working/llm-council-review.json**
-
-An unchanged brief reuses its existing successful review. Raw prompts, API responses, and API keys are not written to worker logs. If Council configuration or an API request fails, the worker logs a safe error code and continues with the existing deterministic workflow.
+The revision state is saved at **/app/agency/projects/<projectId>/working/llm-council-revision.json**. The original report is preserved as **final-agency-report.pre-council-<hash>.md** when a revision is applied. API keys and raw prompts are not written to worker logs.
