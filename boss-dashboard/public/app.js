@@ -12,7 +12,7 @@ const EMPLOYEES = [
 ];
 const STATUSES = ["Queued", "In Progress", "Blocked", "Completed"];
 const PRIORITIES = ["Low", "Normal", "High", "Urgent"];
-const state = { tasks: [], conversationId: getConversationId("pm"), refreshing: false };
+const state = { tasks: [], chatMessages: [], sheetConnected: false, conversationId: getConversationId("pm"), refreshing: false };
 const $ = (selector) => document.querySelector(selector);
 
 function updateRunModeForm() {
@@ -73,8 +73,10 @@ function showNotice(message, kind = "error") {
 
 function setSheetAvailable(available) {
   // Viewing is always available; only actions that write to Sheets need this connection.
+  state.sheetConnected = available;
   $("#task-form button[type=submit]").disabled = !available;
   $("#chat-form button[type=submit]").disabled = !available;
+  document.querySelectorAll(".chat-queue-task").forEach((button) => { button.disabled = !available; });
 }
 
 function employeeName(id) {
@@ -269,13 +271,18 @@ function renderReports() {
 
 function renderChat(messages) {
   const history = $("#chat-history");
-  history.innerHTML = messages.map((message) => {
+  state.chatMessages = Array.isArray(messages) ? messages : [];
+  history.innerHTML = state.chatMessages.map((message, index) => {
     const isBoss = message.speaker === "Boss";
     const speaker = isBoss ? "You" :
       (message.speaker === "project-manager" ? "Project Manager" : employeeName(message.employeeId));
+    const queueAction = isBoss
+      ? '<button class="button secondary chat-queue-task" type="button" data-chat-index="' +
+        index + '"' + (state.sheetConnected ? "" : " disabled") + '>Queue as task</button>'
+      : "";
     return '<div class="chat-bubble ' + (isBoss ? "boss" : "") + '">' +
       "<small>" + escapeHtml(speaker) + " · " + escapeHtml(formatDate(message.timestamp)) +
-      "</small>" + formatChatMessage(message.message) + "</div>";
+      "</small>" + formatChatMessage(message.message) + queueAction + "</div>";
   }).join("");
   history.scrollTop = history.scrollHeight;
 }
@@ -462,6 +469,34 @@ $("#task-list").addEventListener("click", async (event) => {
     showError(error.message);
     button.disabled = false;
     button.textContent = "Save update";
+  }
+});
+
+$("#chat-history").addEventListener("click", async (event) => {
+  const button = event.target.closest(".chat-queue-task");
+  if (!button || !state.sheetConnected) return;
+  const index = Number(button.dataset.chatIndex);
+  const message = state.chatMessages[index];
+  if (!Number.isInteger(index) || !message || message.speaker !== "Boss") return;
+
+  const description = String(message.message || "").trim().slice(0, 4000);
+  const title = (description.split("\n").find((line) => line.trim()) || "Team task").trim().slice(0, 160);
+  const employeeId = $("#chat-employee").value || "project-manager";
+  button.disabled = true;
+  button.textContent = "Queueing…";
+  try {
+    await api("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify({ title, description, employeeId, priority: "Normal", executionMode: "manual" }),
+    });
+    button.textContent = "Queued";
+    showNotice("Added as a separate queued task for " + employeeName(employeeId) +
+      ". This does not interrupt current work.", "warning");
+    await loadTasks();
+  } catch (error) {
+    showError(error.message);
+    button.disabled = !state.sheetConnected;
+    button.textContent = "Queue as task";
   }
 });
 
