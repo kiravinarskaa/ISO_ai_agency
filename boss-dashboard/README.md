@@ -14,6 +14,14 @@ The Boss dashboard is deployed as a public Railway service. It is a Node.js web 
 
 Dashboard status is a reflection of stored records. It does not by itself prove that a model is currently running, that a report was delivered, or that a recipient received email. Chat answers use available sheet evidence and should identify missing or truncated context.
 
+## Lightsail OpenJarvis integration
+
+The dashboard's team chat connects to the OpenJarvis API on the private Docker bridge. Configure the dashboard's private env file with `OPENJARVIS_BASE_URL=http://172.17.0.1:8000/v1`, `OPENJARVIS_API_KEY`, and `OPENJARVIS_MODEL=qwen3.5:2b`. Keep the API key out of Git and the browser. OpenJarvis must bind only to the private bridge address and run with the `simple` agent, which has no tools.
+
+Chat reads bounded task records and recent saved conversation messages. It cannot alter work or call tools. Each Boss message has a **Queue as task** action. That action creates a separate manual row in `Task Ledger`; it leaves active work alone. The current worker does not automatically execute ordinary manual assignments, so queued commands remain visible for manual follow-up.
+
+Build the dashboard image from the repository root with `docker build -f boss-dashboard/Dockerfile -t iso-ai-agency:openjarvis-chat .` and start it with the existing `dashboard.env`. Do not expose port 8000 publicly.
+
 ## Google Sheets data
 
 The application reads the existing eight-column `Ledger` as a read-only view of agency role executions. Manual dashboard assignments and worker stage rows use `Task Ledger`; ordinary manual rows remain unexecuted by the worker. The worker creates or updates these other tabs as needed:
