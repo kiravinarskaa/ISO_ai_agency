@@ -265,7 +265,7 @@ function validateMarkdown(file, workflow = null) {
     };
   return validateMarkdownContent(fs.readFileSync(file, "utf8"), workflow);
 }
-async function applyCouncilReportRevision(projectRoot, projectId, manifest) {
+async function applyCouncilReportRevision(projectRoot, projectId, manifest, onCouncilProgress) {
   try {
     const reportPath = safeProjectFile(projectRoot, "working/final-agency-report.md");
     const statePath = safeProjectFile(projectRoot, "working/llm-council-revision.json");
@@ -289,12 +289,13 @@ async function applyCouncilReportRevision(projectRoot, projectId, manifest) {
 
     let result;
     try {
-      result = await reviseFinalReportWithCouncil({ reportText: originalText });
+      result = await reviseFinalReportWithCouncil({ reportText: originalText, onEvent: (event) => onCouncilProgress({ ...event, projectId }) });
     } catch {
       result = { status: "unavailable", code: "COUNCIL_FAILED" };
     }
     if (result.status === "disabled") return;
     if (result.status === "unavailable") {
+      await onCouncilProgress({ projectId, phase: "revision_result", status: "unavailable", code: result.code || "COUNCIL_FAILED", inputHash: originalHash, timestamp: new Date().toISOString() });
       try {
         writeJson(statePath, {
           schemaVersion: 1,
@@ -309,8 +310,10 @@ async function applyCouncilReportRevision(projectRoot, projectId, manifest) {
       return;
     }
 
+    await onCouncilProgress({ projectId, phase: "report_validation", status: "started", inputHash: originalHash, timestamp: new Date().toISOString() });
     const validation = validateMarkdownContent(result.revisedReport, reportWorkflow);
     if (!validation.valid) {
+      await onCouncilProgress({ projectId, phase: "report_validation", status: "rejected", code: validation.category || "COUNCIL_REVISION_VALIDATION_FAILED", inputHash: originalHash, revisedHash: result.revisedHash, timestamp: new Date().toISOString() });
       try {
         writeJson(statePath, {
           schemaVersion: 1,
@@ -325,7 +328,9 @@ async function applyCouncilReportRevision(projectRoot, projectId, manifest) {
       console.log("Council report revision failed deterministic validation; original report retained.");
       return;
     }
+    await onCouncilProgress({ projectId, phase: "report_validation", status: "passed", inputHash: originalHash, revisedHash: result.revisedHash, timestamp: new Date().toISOString() });
     if (result.revisedReport === originalText) {
+      await onCouncilProgress({ projectId, phase: "revision_result", status: "unchanged", inputHash: originalHash, revisedHash: originalHash, modelCount: result.modelCount, timestamp: new Date().toISOString() });
       try {
         writeJson(statePath, {
           schemaVersion: 1,
@@ -373,6 +378,7 @@ async function applyCouncilReportRevision(projectRoot, projectId, manifest) {
     }
     projectManager.outputHash = hashFile(reportPath);
     projectManager.validation = validation;
+    await onCouncilProgress({ projectId, phase: "revision_result", status: "applied", inputHash: originalHash, revisedHash: projectManager.outputHash, modelCount: result.modelCount, timestamp: new Date().toISOString() });
     try {
       writeJson(statePath, {
         schemaVersion: 1,
@@ -733,6 +739,7 @@ export async function runDemo({
   projectId,
   dryRun = false,
   councilReportRevision = false,
+  onCouncilProgress = async () => {},
   executor = null,
   preflight = null,
   guard = runGuard,
@@ -1208,7 +1215,7 @@ export async function runDemo({
     : "incomplete";
   if (!dryRun && manifest.finalStatus === "completed") {
     if (councilReportRevision === true && process.env.LLM_COUNCIL_ENABLED === "true") {
-      await applyCouncilReportRevision(projectRoot, projectId, manifest);
+      await applyCouncilReportRevision(projectRoot, projectId, manifest, onCouncilProgress);
     }
     try {
       manifest.finalReportDocx = buildFinalDocx(projectRoot, manifest);
