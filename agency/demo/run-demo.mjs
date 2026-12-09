@@ -22,6 +22,7 @@ import {
 import { inspectInstallation } from "./receipts.mjs";
 import { loadAuthorizedPublicReview } from "../integrations/gmail/public-intake-policy.mjs";
 import { usesDirectOllama, directWritePreflight } from "../orchestrator/ollama-direct.mjs";
+import { reviseFinalReportWithCouncil } from "../integrations/llm-council/council-review.mjs";
 
 // Resolve paths from this module so the demo behaves the same from any shell folder.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -212,8 +213,46 @@ function safeProjectFile(projectRoot, relative) {
   return target;
 }
 /** Deterministically check the employee output contract and optional observed statuses. */
+function validateMarkdownContent(text, workflow = null) {
+  const missing = SECTION_MARKERS.filter(
+    (marker) => !text.toLowerCase().includes(marker),
+  );
+  if (text.trim().length < 120 || missing.length)
+    return {
+      valid: false,
+      category: "OUTPUT_INVALID",
+      reason: "Markdown output is empty/short or lacks required evidence sections: " +
+        (missing.join(", ") || "minimum content length") + ".",
+    };
+  if (workflow) {
+    const management = validateManagementReport(text);
+    if (!management.valid)
+      return {
+        valid: false,
+        category: "MANAGEMENT_REPORT_INCOMPLETE",
+        reason: management.errors.join("; "),
+        errors: management.errors,
+      };
+    const absent = workflow.filter(
+      (row) =>
+        !text.includes(row.employeeId) ||
+        !text.toLowerCase().includes(row.status.toLowerCase()),
+    );
+    if (absent.length)
+      return {
+        valid: false,
+        category: "REPORT_OUTCOMES_MISSING",
+        reason: "Final report omits observed employee status rows: " +
+          absent.map((row) => row.employeeId).join(", ") + ".",
+      };
+  }
+  return {
+    valid: true,
+    category: null,
+    reason: "Non-empty Markdown contains all required evidence sections.",
+  };
+}
 function validateMarkdown(file, workflow = null) {
-  // Require a regular non-symlink output before opening it.
   if (
     !fs.existsSync(file) ||
     !fs.statSync(file).isFile() ||
@@ -224,39 +263,132 @@ function validateMarkdown(file, workflow = null) {
       category: "OUTPUT_MISSING_OR_UNSAFE",
       reason: "Expected output file is absent or unsafe.",
     };
-  // Read the artifact and look for each required section without case sensitivity.
-  const text = fs.readFileSync(file, "utf8");
-  const missing = SECTION_MARKERS.filter(
-    (marker) => !text.toLowerCase().includes(marker),
-  );
-  // Very short output or missing sections means the requested report is incomplete.
-  if (text.trim().length < 120 || missing.length)
-    return {
-      valid: false,
-      category: "OUTPUT_INVALID",
-      reason: `Markdown output is empty/short or lacks required evidence sections: ${missing.join(", ") || "minimum content length"}.`,
-    };
-  if (workflow) {
-    const management = validateManagementReport(text);
-    if (!management.valid) return { valid: false, category: "MANAGEMENT_REPORT_INCOMPLETE", reason: management.errors.join("; "), errors: management.errors };
-    // The project manager report must mention each observed employee and status.
-    const absent = workflow.filter(
-      (row) =>
-        !text.includes(row.employeeId) ||
-        !text.toLowerCase().includes(row.status.toLowerCase()),
+  return validateMarkdownContent(fs.readFileSync(file, "utf8"), workflow);
+}
+async function applyCouncilReportRevision(projectRoot, projectId, manifest) {
+  try {
+    const reportPath = safeProjectFile(projectRoot, "working/final-agency-report.md");
+    const statePath = safeProjectFile(projectRoot, "working/llm-council-revision.json");
+    const originalText = fs.readFileSync(reportPath, "utf8");
+    const originalHash = hashFile(reportPath);
+    let prior;
+    try {
+      if (fs.existsSync(statePath)) prior = readJson(statePath);
+    } catch {
+      console.log("Council report revision skipped (COUNCIL_STATE_INVALID); original report retained.");
+      return;
+    }
+    if (prior?.status === "applied" && prior.revisedHash === originalHash) return;
+
+    const reportWorkflow = manifest.agents.map((row) => ({
+      employeeId: row.employeeId,
+      status: row.status,
+    }));
+    const projectManager = manifest.agents.find((row) => row.employeeId === "project-manager");
+    if (!projectManager) return;
+
+    let result;
+    try {
+      result = await reviseFinalReportWithCouncil({ reportText: originalText });
+    } catch {
+      result = { status: "unavailable", code: "COUNCIL_FAILED" };
+    }
+    if (result.status === "disabled") return;
+    if (result.status === "unavailable") {
+      try {
+        writeJson(statePath, {
+          schemaVersion: 1,
+          status: "unavailable",
+          projectId,
+          inputHash: originalHash,
+          code: result.code || "COUNCIL_FAILED",
+          checkedAt: new Date().toISOString(),
+        });
+      } catch {}
+      console.log("Council report revision unavailable (" + (result.code || "COUNCIL_FAILED") + "); original report retained.");
+      return;
+    }
+
+    const validation = validateMarkdownContent(result.revisedReport, reportWorkflow);
+    if (!validation.valid) {
+      try {
+        writeJson(statePath, {
+          schemaVersion: 1,
+          status: "rejected",
+          projectId,
+          inputHash: originalHash,
+          code: "COUNCIL_REVISION_VALIDATION_FAILED",
+          validationCategory: validation.category,
+          checkedAt: new Date().toISOString(),
+        });
+      } catch {}
+      console.log("Council report revision failed deterministic validation; original report retained.");
+      return;
+    }
+    if (result.revisedReport === originalText) {
+      try {
+        writeJson(statePath, {
+          schemaVersion: 1,
+          status: "unchanged",
+          projectId,
+          inputHash: originalHash,
+          revisedHash: originalHash,
+          modelCount: result.modelCount,
+          checkedAt: new Date().toISOString(),
+        });
+      } catch {}
+      return;
+    }
+
+    const backupPath = safeProjectFile(
+      projectRoot,
+      "working/final-agency-report.pre-council-" + originalHash.slice(0, 12) + ".md",
     );
-    if (absent.length)
-      return {
-        valid: false,
-        category: "REPORT_OUTCOMES_MISSING",
-        reason: `Final report omits observed employee status rows: ${absent.map((row) => row.employeeId).join(", ")}.`,
-      };
+    try {
+      if (fs.existsSync(backupPath)) {
+        if (hashFile(backupPath) !== originalHash) {
+          console.log("Council report revision skipped (ORIGINAL_BACKUP_MISMATCH); original report retained.");
+          return;
+        }
+      } else {
+        fs.copyFileSync(reportPath, backupPath, fs.constants.COPYFILE_EXCL);
+      }
+    } catch {
+      console.log("Council report revision skipped (ORIGINAL_BACKUP_FAILED); original report retained.");
+      return;
+    }
+
+    const tempPath = reportPath + "." + process.pid + ".council.tmp";
+    try {
+      fs.writeFileSync(tempPath, result.revisedReport, {
+        encoding: "utf8",
+        mode: 0o600,
+        flag: "wx",
+      });
+      fs.renameSync(tempPath, reportPath);
+    } catch {
+      fs.rmSync(tempPath, { force: true });
+      console.log("Council report revision could not be saved; original report retained.");
+      return;
+    }
+    projectManager.outputHash = hashFile(reportPath);
+    projectManager.validation = validation;
+    try {
+      writeJson(statePath, {
+        schemaVersion: 1,
+        status: "applied",
+        projectId,
+        inputHash: originalHash,
+        revisedHash: projectManager.outputHash,
+        modelCount: result.modelCount,
+        appliedAt: new Date().toISOString(),
+      });
+    } catch {
+      console.log("Council revised the report; its revision metadata could not be saved.");
+    }
+  } catch {
+    console.log("Council report revision skipped; existing workflow continues.");
   }
-  return {
-    valid: true,
-    category: null,
-    reason: "Non-empty Markdown contains all required evidence sections.",
-  };
 }
 function validateClientBrief(projectRoot, projectId) {
   // Validate the fixed JSON brief path using the shared orchestrator's contract checker.
@@ -600,6 +732,7 @@ export async function runDemo({
   workspaceRoot = DEFAULT_WORKSPACE,
   projectId,
   dryRun = false,
+  councilReportRevision = false,
   executor = null,
   preflight = null,
   guard = runGuard,
@@ -1074,6 +1207,9 @@ export async function runDemo({
     ? "completed"
     : "incomplete";
   if (!dryRun && manifest.finalStatus === "completed") {
+    if (councilReportRevision === true && process.env.LLM_COUNCIL_ENABLED === "true") {
+      await applyCouncilReportRevision(projectRoot, projectId, manifest);
+    }
     try {
       manifest.finalReportDocx = buildFinalDocx(projectRoot, manifest);
     } catch {
