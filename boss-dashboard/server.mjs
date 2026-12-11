@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { executionLedgerToTasks } from "./execution-ledger.mjs";
+import { createReadCache } from "./read-cache.mjs";
 import { decorateRuns, scopedTasks } from "./public/run-model.js";
 import { ARCHIVE_TAB, ARCHIVE_HEADERS, archiveEventsFromRows, changeRunArchives } from "./run-archives.mjs";
 
@@ -304,7 +305,10 @@ async function appendArchiveEvents(values) {
   });
 }
 
+const dashboardReads = createReadCache({ ttl: 5_000 });
+
 async function dashboardData() {
+  return dashboardReads.read("tasks-and-archives", async () => {
   const tasks = await getTasks();
   try {
     return { ...decorateRuns(tasks, await readArchiveEvents()), archiveAvailable: true };
@@ -315,6 +319,7 @@ async function dashboardData() {
       warning: "Archive history is unavailable. Showing recorded tasks; archive controls are disabled.",
     };
   }
+  });
 }
 
 async function getCouncilActivity() {
@@ -364,6 +369,7 @@ async function writeTask(task, rowNumber) {
       requestBody: { values },
     });
   }
+  dashboardReads.clear();
 }
 
 async function saveChat(conversationId, speaker, employeeId, message) {
@@ -707,6 +713,7 @@ async function handleApi(request, response, url) {
         loadEvents: readArchiveEvents,
         appendEvents: appendArchiveEvents,
       }, body.runKeys, body.action);
+      dashboardReads.clear();
       json(response, 200, result);
     } catch (error) {
       if (error.status) json(response, error.status, { error: error.message });
