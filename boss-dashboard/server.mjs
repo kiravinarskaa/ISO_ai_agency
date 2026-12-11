@@ -4,6 +4,8 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { executionLedgerToTasks } from "./execution-ledger.mjs";
+import { decorateRuns, scopedTasks } from "./public/run-model.js";
+import { ARCHIVE_TAB, ARCHIVE_HEADERS, archiveEventsFromRows, changeRunArchives } from "./run-archives.mjs";
 
 // Keep these IDs aligned with the eight roles in the agency runner.
 const EMPLOYEES = [
@@ -284,6 +286,35 @@ async function getTasks() {
       };
     })
     .sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
+}
+
+async function readArchiveEvents() {
+  return archiveEventsFromRows(await readRows(ARCHIVE_TAB, ARCHIVE_HEADERS));
+}
+
+async function appendArchiveEvents(values) {
+  const sheets = await getSheetsClient();
+  await ensureTab(sheets, ARCHIVE_TAB, ARCHIVE_HEADERS);
+  await sheets.spreadsheets.values.append({
+    spreadsheetId: spreadsheetId(),
+    range: quoteTab(ARCHIVE_TAB) + "!A:C",
+    valueInputOption: "RAW",
+    insertDataOption: "INSERT_ROWS",
+    requestBody: { values },
+  });
+}
+
+async function dashboardData() {
+  const tasks = await getTasks();
+  try {
+    return { ...decorateRuns(tasks, await readArchiveEvents()), archiveAvailable: true };
+  } catch {
+    return {
+      ...decorateRuns(tasks),
+      archiveAvailable: false,
+      warning: "Archive history is unavailable. Showing recorded tasks; archive controls are disabled.",
+    };
+  }
 }
 
 async function getCouncilActivity() {
@@ -651,7 +682,7 @@ async function handleApi(request, response, url) {
       return;
     }
     try {
-      json(response, 200, { tasks: await getTasks(), connected: true });
+      json(response, 200, { ...await dashboardData(), connected: true });
     } catch (error) {
       // A Sheet outage or permission issue should not prevent the dashboard from opening.
       console.error("Google Sheet task read failed:", error.message);
@@ -660,6 +691,26 @@ async function handleApi(request, response, url) {
         connected: false,
         warning: "The Google Sheet is unavailable. Showing an empty dashboard; check the server log.",
       });
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/runs/archive" && request.method === "POST") {
+    if (missingSheetSettings().length) {
+      json(response, 503, { error: "Archive changes require a connected Google Sheet." });
+      return;
+    }
+    const body = await readJson(request);
+    try {
+      const result = await changeRunArchives({
+        loadTasks: getTasks,
+        loadEvents: readArchiveEvents,
+        appendEvents: appendArchiveEvents,
+      }, body.runKeys, body.action);
+      json(response, 200, result);
+    } catch (error) {
+      if (error.status) json(response, error.status, { error: error.message });
+      else json(response, 503, { error: "Archive changes could not be saved. Refresh and try again." });
     }
     return;
   }
@@ -722,9 +773,14 @@ async function handleApi(request, response, url) {
     }
     const body = await readJson(request);
     const tasks = await getTasks();
-    const current = tasks.find((task) => task.taskId === taskMatch[1]);
+    const current = decorateRuns(tasks, await readArchiveEvents()).tasks
+      .find((task) => task.taskId === taskMatch[1]);
     if (!current) {
       json(response, 404, { error: "Task not found" });
+      return;
+    }
+    if (current.historical) {
+      json(response, 409, { error: "Historical tasks are read-only. Unarchive the run or choose current work." });
       return;
     }
     if (body.status && !STATUSES.includes(body.status)) {
@@ -815,8 +871,14 @@ async function handleApi(request, response, url) {
     }
     let answer;
     try {
+      const data = await dashboardData();
       answer = await answerFromTasks(
-        question, employeeId, await getTasks(), await getChatHistory(conversationId), conversationId,
+        question,
+        employeeId,
+        scopedTasks(data.tasks, body.view === "history" ? "history" : "current",
+          typeof body.runKey === "string" ? body.runKey : ""),
+        await getChatHistory(conversationId),
+        conversationId,
       );
     } catch (error) {
       console.error("OpenJarvis chat failed:", error.message);
@@ -1034,6 +1096,8 @@ const server = http.createServer(async (request, response) => {
       await serveFile(response, "app.css", "text/css; charset=utf-8");
     } else if (url.pathname === "/app.js") {
       await serveFile(response, "app.js", "text/javascript; charset=utf-8");
+    } else if (url.pathname === "/run-model.js") {
+      await serveFile(response, "run-model.js", "text/javascript; charset=utf-8");
     } else {
       response.writeHead(404);
       response.end("Not found");
