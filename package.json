@@ -6,7 +6,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "node agency/cloud-worker.mjs"
+    "start": "node agency/cloud-worker.mjs",
+    "test": "node --test"
   },
   "dependencies": {
     "googleapis": "^171.0.0",
