@@ -606,6 +606,54 @@ function statusRecord(entry, fields = {}) {
   };
 }
 
+function buildStopFeedback(manifest) {
+  const review = manifest.councilReview;
+  if (review?.projectManagerRevision?.status === "failed") {
+    return {
+      stage: "project-manager-revision",
+      issue: "The Project Manager did not produce a validated revision from Council feedback (" + (review.failureCode || "REVISION_FAILED") + ").",
+      explanation: "The Council review is available, but the revised customer report did not pass the report contract.",
+      suggestedFix: "Read working/council-review.md and the Project Manager stage blocker, address the checklist and validation issue, then rerun. No customer report was sent.",
+      councilFeedbackPath: "working/council-review.md",
+    };
+  }
+  const incomplete = manifest.agents.filter(row => !["completed", "reused-validated"].includes(row.status));
+  if (incomplete.length) {
+    const stages = incomplete.map(row => {
+      const code = row.validation?.category || (row.status === "blocked" ? "GUARD_BLOCKED" : "EMPLOYEE_EXECUTION_FAILED");
+      return row.employeeId + " (" + row.status + "; " + code + ")";
+    });
+    return {
+      stage: "specialist-workers",
+      issue: "These stages did not produce validated outputs: " + stages.join(", ") + ".",
+      explanation: "Council could not review a complete report because the eight-worker workflow did not finish successfully.",
+      suggestedFix: "Open each named stage's blocker reason, provide missing evidence or resolve its guard/provider issue, then rerun the project.",
+    };
+  }
+  if (review?.status !== "completed") {
+    return {
+      stage: "council-review",
+      issue: "Council could not complete a valid review (" + (review?.failureCode || "COUNCIL_REVIEW_FAILED") + ").",
+      explanation: "The report was not sent because Council feedback is required before the Project Manager can finalize it.",
+      suggestedFix: "Check the Council stage and provider diagnostics, then rerun the review. No customer report was sent.",
+      councilFeedbackPath: review?.outputPath ? "working/council-review.md" : null,
+    };
+  }
+  if (manifest.finalReportDocx?.validation === "failed")
+    return {
+      stage: "customer-report-export",
+      issue: "The revised report passed content validation, but the customer DOCX could not be generated (" + (manifest.finalReportDocx.code || "DOCX_EXPORT_FAILED") + ").",
+      explanation: "The workflow stopped before customer delivery.",
+      suggestedFix: "Inspect the report export inputs and filesystem permissions, correct the export issue, then rerun. No customer report was sent.",
+    };
+  return {
+    stage: "workflow",
+    issue: "The run stopped before a deliverable was ready.",
+    explanation: "A required workflow stage did not complete.",
+    suggestedFix: "Open the blocked stage for its diagnostics, fix the listed issue, and rerun. No customer report was sent.",
+  };
+}
+
 /**
  * Run or statically inspect the roster and return the persisted manifest.
  * @param {object} options Demo workspace, project, dry-run policy, and injectable test hooks.
@@ -1095,7 +1143,10 @@ export async function runDemo({
     manifest.councilReview = { status: "not-run", reason: "Static dry runs do not invoke reviewer agents." };
   } else if (!allSpecialistsComplete) {
     manifest.councilReview = { status: "blocked", reason: "Council review requires all eight validated specialist outputs." };
-    try { await onProgress({ status: "blocked", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, blocker: manifest.councilReview.reason, reasonCode: "COUNCIL_INPUTS_INCOMPLETE" }); } catch {}
+    manifest.stopFeedback = buildStopFeedback(manifest);
+    try { await onProgress({ status: "blocked", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId,
+      blocker: manifest.stopFeedback.issue + " Suggested fix: " + manifest.stopFeedback.suggestedFix,
+      reasonCode: "COUNCIL_INPUTS_INCOMPLETE" }); } catch {}
   } else {
     const councilRoot = path.resolve(workspaceRoot, COUNCIL_REVIEW.workspaceRoot);
     const reportPath = path.join(projectRoot, ROSTER.at(-1).output);
@@ -1222,7 +1273,7 @@ export async function runDemo({
       review.failureCode = error.code || "COUNCIL_REVIEW_FAILED";
       review.finishedAt = new Date().toISOString();
       if (review.projectManagerRevision?.status === "running") {
-        try { await onProgress({ status: "failed", employeeId: "project-manager", projectId, runId, failure: review.failureCode, reasonCode: review.failureCode }); } catch {}
+        try { await onProgress({ status: "failed", employeeId: "project-manager", projectId, runId, failure: "Project Manager revision did not pass validation (" + review.failureCode + "). Read working/council-review.md, address its checklist, and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
         const failedPm = statuses.get("project-manager");
         if (failedPm) {
           failedPm.status = "failed";
@@ -1237,7 +1288,7 @@ export async function runDemo({
         review.projectManagerRevision.failureCode = error.code || "PROJECT_MANAGER_REVISION_FAILED";
         review.projectManagerRevision.finishedAt = review.finishedAt;
       } else if (review.status === "failed") {
-        try { await onProgress({ status: "failed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, failure: review.failureCode, reasonCode: review.failureCode }); } catch {}
+        try { await onProgress({ status: "failed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, failure: "Council review did not produce valid feedback (" + review.failureCode + "). Check the Council stage and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
       }
       writeJson(manifestPath, manifest);
     }
@@ -1255,6 +1306,7 @@ export async function runDemo({
       manifest.finalReportDocx = { validation: "failed", code: "DOCX_EXPORT_FAILED" };
     }
   }
+  manifest.stopFeedback = manifest.finalStatus === "completed" ? null : buildStopFeedback(manifest);
   writeJson(manifestPath, manifest);
   return { manifestPath, manifest };
 }
@@ -1296,6 +1348,7 @@ if (
             status: result.manifest.councilReview.status,
             failureCode: result.manifest.councilReview.failureCode || null,
           },
+          stopFeedback: result.manifest.stopFeedback || null,
           agents: result.manifest.agents.map(
             ({ employeeId, routine, status, blocker, failure }) => ({
               employeeId,

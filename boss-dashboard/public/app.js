@@ -203,7 +203,8 @@ function renderTasks() {
       '<option ' + (status === task.status ? "selected" : "") + ">" + status + "</option>",
     ).join("");
     const link = task.resultLink && safeWebLink(task.resultLink)
-      ? '<a href="' + escapeAttribute(task.resultLink) + '" target="_blank" rel="noopener">Open result</a>'
+      ? '<a href="' + escapeAttribute(task.resultLink) + '" target="_blank" rel="noopener">' +
+        (task.status === "Blocked" && task.parentTaskId === task.taskId ? "Open workflow feedback" : "Open result") + "</a>"
       : '<span class="muted">' + (task.resultLink ? "Result link is not valid" : "No result link yet") + "</span>";
     return '<article class="task-card" data-task-id="' + escapeAttribute(task.taskId) + '">' +
       '<div class="task-topline"><div><h3>' + escapeHtml(task.title) + "</h3>" +

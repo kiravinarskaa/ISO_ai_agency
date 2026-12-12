@@ -99,6 +99,18 @@ const EMPLOYEE_NAMES = new Map([...ROSTER, COUNCIL_REVIEW].map((employee) => [
     employee.employeeId.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
 ]));
 
+function formatStopFeedback(feedback) {
+  if (!feedback || typeof feedback !== "object") return "The workflow stopped before a customer report was ready. Open the blocked stage and rerun after fixing its issue.";
+  const parts = [
+    "Workflow stopped at " + String(feedback.stage || "unknown stage") + ".",
+    String(feedback.issue || "A required stage did not complete."),
+    String(feedback.explanation || ""),
+    "Suggested fix: " + String(feedback.suggestedFix || "Open the blocked stage details and rerun after fixing the issue."),
+  ];
+  if (feedback.councilFeedbackPath) parts.push("Internal Council notes: " + feedback.councilFeedbackPath + ".");
+  return sanitizeDiagnostic(parts.filter(Boolean).join(" "));
+}
+
 function spreadsheetId() {
   const value = process.env.GOOGLE_SPREADSHEET_ID?.trim();
   if (!value) throw new Error("GOOGLE_SPREADSHEET_ID is not set");
@@ -408,6 +420,62 @@ async function saveFinalReport(sheets, task, projectId, manifestPath) {
   return true;
 }
 
+async function saveWorkflowStopFeedback(sheets, task, projectId, manifestPath, manifest) {
+  const feedback = manifest.stopFeedback;
+  if (!feedback) return false;
+  const lines = [
+    "# Workflow stopped — no customer report was sent",
+    "",
+    "Stage: " + feedback.stage,
+    "Issue: " + feedback.issue,
+    "Explanation: " + feedback.explanation,
+    "Suggested fix: " + feedback.suggestedFix,
+    "",
+    "This is internal workflow feedback, not a customer report.",
+  ];
+  const reviewPath = path.join(PROJECTS_DIR, projectId, "working", "council-review.md");
+  try {
+    const info = await fs.lstat(reviewPath);
+    if (info.isFile() && !info.isSymbolicLink()) {
+      const notes = await fs.readFile(reviewPath, "utf8");
+      const hash = crypto.createHash("sha256").update(notes).digest("hex");
+      if (hash === manifest.councilReview?.outputHash)
+        lines.push("", "## Council feedback for the Project Manager (internal)", "", notes);
+    }
+  } catch {
+    // Runs that stop before Council still return the stage explanation and fix.
+  }
+  let report = lines.join("\n");
+  if (report.length > REPORT_CELL_LIMIT)
+    report = report.slice(0, REPORT_CELL_LIMIT - 60) + "\n\n[Internal feedback shortened to fit in one Google Sheets cell.]";
+  const summary = JSON.stringify({ projectId, manifestPath, finalStatus: "incomplete", label: "BLOCKED — internal feedback; no customer report", stopFeedback: feedback });
+  const response = await sheets.spreadsheets.values.get({
+    spreadsheetId: spreadsheetId(),
+    range: quotedTab(OUTPUT_TAB) + "!A2:E",
+  });
+  const values = response.data.values || [];
+  const index = values.findIndex(row => row[0] === task.taskId);
+  const row = [[task.taskId, projectId, new Date().toISOString(), summary, report]];
+  if (index >= 0) {
+    const rowNumber = index + 2;
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: spreadsheetId(),
+      range: quotedTab(OUTPUT_TAB) + "!A" + rowNumber + ":E" + rowNumber,
+      valueInputOption: "RAW",
+      requestBody: { values: row },
+    });
+  } else {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: spreadsheetId(),
+      range: quotedTab(OUTPUT_TAB) + "!A:E",
+      valueInputOption: "RAW",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: row },
+    });
+  }
+  return true;
+}
+
 async function blockQueuedStages(sheets, stages, reason) {
   for (const task of stages.values()) {
     if (task.status !== "Queued") continue;
@@ -457,8 +525,15 @@ async function processJob(sheets, job) {
       await updateTask(sheets, projectManager);
     }
     if (result.manifest.finalStatus !== "completed") {
-      await blockQueuedStages(sheets, stages,
-        "The full workflow ended " + result.manifest.finalStatus + ". Review agent stage rows and the project files.");
+      const message = formatStopFeedback(result.manifest.stopFeedback);
+      let feedbackSaved = false;
+      try { feedbackSaved = await saveWorkflowStopFeedback(sheets, job, projectId, result.manifestPath, result.manifest); }
+      catch { workerLog("Internal workflow feedback could not be saved to Run Outputs; the blocked task still contains the suggested fix."); }
+      await blockQueuedStages(sheets, stages, message);
+      job.status = "Blocked";
+      job.blockerReason = message;
+      job.resultLink = feedbackSaved ? "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(spreadsheetId()) + "/edit" : "";
+      await updateTask(sheets, job);
     }
     console.log("Synthetic eight-agent job finished:", job.taskId, result.manifest.finalStatus);
   } catch (error) {
@@ -576,10 +651,14 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
       await updateTask(sheets, projectManager);
     }
     if (result.manifest.finalStatus !== "completed") {
-      await blockQueuedStages(sheets, stages,
-        "The workflow needs review. See the per-stage status and project files.");
+      const message = formatStopFeedback(result.manifest.stopFeedback);
+      let feedbackSaved = false;
+      try { feedbackSaved = await saveWorkflowStopFeedback(sheets, parent, projectId, result.manifestPath, result.manifest); }
+      catch { workerLog("Internal workflow feedback could not be saved to Run Outputs; the blocked task still contains the suggested fix."); }
+      await blockQueuedStages(sheets, stages, message);
       parent.status = "Blocked";
-      parent.blockerReason = "One or more employee outputs need review.";
+      parent.blockerReason = message;
+      parent.resultLink = feedbackSaved ? "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(spreadsheetId()) + "/edit" : "";
     } else {
       parent.status = "Completed";
       parent.blockerReason = "";
