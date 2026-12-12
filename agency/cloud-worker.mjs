@@ -13,7 +13,7 @@ import http from "node:http";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { google } from "googleapis";
-import { runDemo, ROSTER } from "./demo/run-demo.mjs";
+import { runDemo, ROSTER, COUNCIL_REVIEW } from "./demo/run-demo.mjs";
 import { sanitizeDiagnostic } from "./orchestrator/orchestrator.mjs";
 import { usesDirectOllama } from "./orchestrator/ollama-direct.mjs";
 import { emailDeliveryConfig, createCloudEmailDelivery, prepareValidatedReport } from "./integrations/reporting/cloud-email-delivery.mjs";
@@ -94,10 +94,23 @@ const OUTPUT_HEADERS = [
   "Parent Task ID", "Project ID", "Updated At", "Run Status", "Final Report (Markdown)",
 ];
 
-const EMPLOYEE_NAMES = new Map(ROSTER.map((employee) => [
+const EMPLOYEE_NAMES = new Map([...ROSTER, COUNCIL_REVIEW].map((employee) => [
   employee.employeeId,
-  employee.employeeId.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+  employee.employeeId === "council" ? "Council" :
+    employee.employeeId.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
 ]));
+
+function formatStopFeedback(feedback) {
+  if (!feedback || typeof feedback !== "object") return "The workflow stopped before a customer report was ready. Open the blocked stage and rerun after fixing its issue.";
+  const parts = [
+    "Workflow stopped at " + String(feedback.stage || "unknown stage") + ".",
+    String(feedback.issue || "A required stage did not complete."),
+    String(feedback.explanation || ""),
+    "Suggested fix: " + String(feedback.suggestedFix || "Open the blocked stage details and rerun after fixing the issue."),
+  ];
+  if (feedback.councilFeedbackPath) parts.push("Internal Council notes: " + feedback.councilFeedbackPath + ".");
+  return sanitizeDiagnostic(parts.filter(Boolean).join(" "));
+}
 
 function spreadsheetId() {
   const value = process.env.GOOGLE_SPREADSHEET_ID?.trim();
@@ -331,6 +344,29 @@ async function createEmployeeRows(sheets, parent, projectId, executionMode = "sy
     });
     stages.set(employee.employeeId, task);
   }
+  if (!stages.has(COUNCIL_REVIEW.employeeId)) {
+    const now = new Date().toISOString();
+    const task = await appendTask(sheets, {
+      rowNumber: 0,
+      taskId: crypto.randomUUID(),
+      timestamp: now,
+      assignedBy: "Cloud worker",
+      employeeId: COUNCIL_REVIEW.employeeId,
+      description: "Independent report review followed by Project Manager revision in " + parent.taskId,
+      priority: parent.priority,
+      status: "Queued",
+      resultLink: "",
+      completionTime: "",
+      title: parent.title + " - Council review",
+      deadline: parent.deadline,
+      blockerReason: "",
+      updatedAt: now,
+      executionMode: executionMode + "-council-stage",
+      parentTaskId: parent.taskId,
+      projectId,
+    });
+    stages.set(COUNCIL_REVIEW.employeeId, task);
+  }
   return stages;
 }
 
@@ -364,6 +400,62 @@ async function saveFinalReport(sheets, task, projectId, manifestPath) {
   });
   const values = response.data.values || [];
   const index = values.findIndex((row) => row[0] === task.taskId);
+  const row = [[task.taskId, projectId, new Date().toISOString(), summary, report]];
+  if (index >= 0) {
+    const rowNumber = index + 2;
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: spreadsheetId(),
+      range: quotedTab(OUTPUT_TAB) + "!A" + rowNumber + ":E" + rowNumber,
+      valueInputOption: "RAW",
+      requestBody: { values: row },
+    });
+  } else {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: spreadsheetId(),
+      range: quotedTab(OUTPUT_TAB) + "!A:E",
+      valueInputOption: "RAW",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: row },
+    });
+  }
+  return true;
+}
+
+async function saveWorkflowStopFeedback(sheets, task, projectId, manifestPath, manifest) {
+  const feedback = manifest.stopFeedback;
+  if (!feedback) return false;
+  const lines = [
+    "# Workflow stopped — no customer report was sent",
+    "",
+    "Stage: " + feedback.stage,
+    "Issue: " + feedback.issue,
+    "Explanation: " + feedback.explanation,
+    "Suggested fix: " + feedback.suggestedFix,
+    "",
+    "This is internal workflow feedback, not a customer report.",
+  ];
+  const reviewPath = path.join(PROJECTS_DIR, projectId, "working", "council-review.md");
+  try {
+    const info = await fs.lstat(reviewPath);
+    if (info.isFile() && !info.isSymbolicLink()) {
+      const notes = await fs.readFile(reviewPath, "utf8");
+      const hash = crypto.createHash("sha256").update(notes).digest("hex");
+      if (hash === manifest.councilReview?.outputHash)
+        lines.push("", "## Council feedback for the Project Manager (internal)", "", notes);
+    }
+  } catch {
+    // Runs that stop before Council still return the stage explanation and fix.
+  }
+  let report = lines.join("\n");
+  if (report.length > REPORT_CELL_LIMIT)
+    report = report.slice(0, REPORT_CELL_LIMIT - 60) + "\n\n[Internal feedback shortened to fit in one Google Sheets cell.]";
+  const summary = JSON.stringify({ projectId, manifestPath, finalStatus: "incomplete", label: "BLOCKED — internal feedback; no customer report", stopFeedback: feedback });
+  const response = await sheets.spreadsheets.values.get({
+    spreadsheetId: spreadsheetId(),
+    range: quotedTab(OUTPUT_TAB) + "!A2:E",
+  });
+  const values = response.data.values || [];
+  const index = values.findIndex(row => row[0] === task.taskId);
   const row = [[task.taskId, projectId, new Date().toISOString(), summary, report]];
   if (index >= 0) {
     const rowNumber = index + 2;
@@ -434,8 +526,15 @@ async function processJob(sheets, job) {
       await updateTask(sheets, projectManager);
     }
     if (result.manifest.finalStatus !== "completed") {
-      await blockQueuedStages(sheets, stages,
-        "The full workflow ended " + result.manifest.finalStatus + ". Review agent stage rows and the project files.");
+      const message = formatStopFeedback(result.manifest.stopFeedback);
+      let feedbackSaved = false;
+      try { feedbackSaved = await saveWorkflowStopFeedback(sheets, job, projectId, result.manifestPath, result.manifest); }
+      catch { workerLog("Internal workflow feedback could not be saved to Run Outputs; the blocked task still contains the suggested fix."); }
+      await blockQueuedStages(sheets, stages, message);
+      job.status = "Blocked";
+      job.blockerReason = message;
+      job.resultLink = feedbackSaved ? "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(spreadsheetId()) + "/edit" : "";
+      await updateTask(sheets, job);
     }
     console.log("Synthetic eight-agent job finished:", job.taskId, result.manifest.finalStatus);
   } catch (error) {
@@ -514,9 +613,22 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
   const eligibility = evaluatePublicPreliminary({ record: publicRecord, brief, projectRoot });
   if (!eligibility.eligible) {
     parent.status = "Blocked";
-    parent.blockerReason = "Intake held for review or missing scope information. No customer email was sent.";
+    let clarificationStatus = "disabled";
+    if (emailDelivery?.customerClarificationEnabled) {
+      try {
+        const queued = emailDelivery.queueClarification(projectId, eligibility.missing);
+        clarificationStatus = queued.outcome;
+        if (queued.outcome === "queued") {
+          await flushEmailDelivery();
+          clarificationStatus = emailDelivery.status(projectId).states["customer-clarification"] || "queued";
+        }
+      } catch (error) {
+        clarificationStatus = error.code || "held";
+      }
+    }
+    parent.blockerReason = `Assessment paused; missing scope information. Customer clarification: ${clarificationStatus}. No assessment report was sent.`;
     await updateTask(sheets, parent);
-    workerLog(`Intake held for review; project ${projectId}; missing items ${eligibility.missing.length}.`);
+    workerLog(`Intake needs customer clarification; project ${projectId}; missing items ${eligibility.missing.length}; message ${clarificationStatus}.`);
     return false;
   }
 
@@ -540,10 +652,14 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
       await updateTask(sheets, projectManager);
     }
     if (result.manifest.finalStatus !== "completed") {
-      await blockQueuedStages(sheets, stages,
-        "The workflow needs review. See the per-stage status and project files.");
+      const message = formatStopFeedback(result.manifest.stopFeedback);
+      let feedbackSaved = false;
+      try { feedbackSaved = await saveWorkflowStopFeedback(sheets, parent, projectId, result.manifestPath, result.manifest); }
+      catch { workerLog("Internal workflow feedback could not be saved to Run Outputs; the blocked task still contains the suggested fix."); }
+      await blockQueuedStages(sheets, stages, message);
       parent.status = "Blocked";
-      parent.blockerReason = "One or more employee outputs need review.";
+      parent.blockerReason = message;
+      parent.resultLink = feedbackSaved ? "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(spreadsheetId()) + "/edit" : "";
     } else {
       parent.status = "Completed";
       parent.blockerReason = "";
@@ -660,13 +776,14 @@ async function processEmailIntake(sheets) {
     const processedPath = path.join(GMAIL_STATE_DIR, "processed-projects.json");
     let processed = {};
     try { processed = JSON.parse(await fs.readFile(processedPath, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
-    if (processed[update.projectId]) continue;
+    const replyMarker = intake.followupMessageId ? `reply:${intake.followupMessageId}` : null;
+    if (processed[update.projectId] && (!replyMarker || String(processed[update.projectId]).startsWith(replyMarker))) continue;
 
     try {
       const completed = await runEligibleEmailProject(sheets, settings, dashboardTask, update.projectId, paths);
-      processed[update.projectId] = completed ? "completed" : "held-for-review";
+      processed[update.projectId] = completed ? "completed" : (replyMarker || "held-for-review");
     } catch (error) {
-      processed[update.projectId] = "blocked";
+      processed[update.projectId] = replyMarker || "blocked";
       workerLog(`Email workflow blocked; project ${update.projectId}; ${error.code || "WORKFLOW_ERROR"}.`);
     }
     const tempPath = processedPath + ".tmp";
@@ -774,9 +891,10 @@ server.listen(port, "0.0.0.0", async () => {
     try {
       const deliveryConfig = emailDeliveryConfig();
       emailDelivery = createCloudEmailDelivery({ projectsRoot: PROJECTS_DIR,
-        stateRoot: path.join(WORKER_STATE_DIR, "email-delivery"), config: deliveryConfig,
+        stateRoot: path.join(WORKER_STATE_DIR, "email-delivery"),
+        customerFollowupStatePath: path.join(GMAIL_STATE_DIR, "customer-followups.json"), config: deliveryConfig,
         log: result => workerLog(`Email ${result.kind}: ${result.status}${result.code ? " (" + result.code + ")" : ""}.`) });
-      console.log(deliveryConfig.enabled ? "Cloud email delivery enabled: customer receipt, Boss request details, and validated customer report with Boss CC."
+      console.log(deliveryConfig.enabled ? `Cloud email delivery enabled: customer receipt, Boss request details, and validated customer report with Boss CC; customer clarification ${deliveryConfig.customerClarificationEnabled ? "enabled" : "disabled"}.`
         : "Cloud email delivery disabled. Set EMAIL_DELIVERY_ENABLED=true and configure BOSS_EMAIL plus the separate Gmail sending grant.");
     } catch (error) {
       console.error("Cloud email delivery disabled:", error.code || "EMAIL_CONFIG_INVALID");
