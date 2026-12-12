@@ -32,8 +32,23 @@ test('normal wording reaches the model with scoped evidence and conversation', a
   assert.equal(JSON.stringify(body).includes('fake-key'), false);
   assert.equal(body.messages[1].content, 'What about yesterday?');
 });
+test('Ask the team prefers the private OpenJarvis orchestrator and includes dynamically discovered tabs', async () => {
+  const openJarvisEnv = { OPENJARVIS_BASE_URL: 'http://172.17.0.1:8000/v1', OPENJARVIS_API_KEY: 'private-token', OPENJARVIS_MODEL: 'qwen3.5:2b', ...env };
+  let sent;
+  const answer = await answerWithOllama({ question: 'Summarize customer notes', tasks: [], workbook: { tabs: [{ name: "Customer's Notes", available: true, headers: ['Note'], rows: [['Please clarify scope']] }] } }, { env: openJarvisEnv, fetchImpl: async (url, options) => {
+    assert.equal(url, 'http://172.17.0.1:8000/v1/chat/completions');
+    assert.equal(options.headers.Authorization, 'Bearer private-token');
+    sent = JSON.parse(options.body);
+    return Response.json({ choices: [{ message: { content: 'The customer asks for scope clarification.' } }] });
+  } });
+  assert.equal(answer, 'The customer asks for scope clarification.');
+  assert.match(sent.messages[0].content, /Customer's Notes/);
+  assert.match(sent.messages[0].content, /OpenJarvis orchestrator/);
+  assert.match(sent.messages.at(-1).content, /Customer''s Notes|Customer's Notes/);
+});
 test('configuration and provider failures are explicit, with no canned fallback', async () => {
   await assert.rejects(answerWithOllama({ tasks: [] }, { env: {} }), /AI chat needs/);
   await assert.rejects(answerWithOllama({ tasks: [] }, { env, fetchImpl: async () => new Response('private diagnostic', { status: 429 }) }), /HTTP 429/);
   await assert.rejects(answerWithOllama({ tasks: [] }, { env, fetchImpl: async () => Response.json({ choices: [] }) }), /invalid answer/);
 });
+
