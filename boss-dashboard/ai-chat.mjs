@@ -26,8 +26,8 @@ function formatTashkentTime(instant) {
 
 function answerLatestRunFromWorkbook(question, workbook) {
   const prompt = String(question || '');
-  if (!/\\b(latest|last|newest|today|recent|most recent)\\b/i.test(prompt) ||
-      !/\\b(run|execution|workflow)\\b/i.test(prompt)) return null;
+  if (!/\b(latest|last|newest|today|recent|most recent)\b/i.test(prompt) ||
+      !/\b(run|execution|workflow)\b/i.test(prompt)) return null;
   const task = latestWorkbookRow(workbook, 'Task Ledger');
   const ledger = latestWorkbookRow(workbook, 'Ledger');
   const output = latestWorkbookRow(workbook, 'Run Outputs');
@@ -89,7 +89,7 @@ function answerLatestRunFromWorkbook(question, workbook) {
     }) || false;
     if (!outputMatchesTask) lines.push('The Task Ledger entry is not proof of a complete report run; there is no matching report output recorded for that task.');
   }
-  return lines.join('\\n');
+  return lines.join('\n');
 }
 
 import { runKeyFor } from './public/run-model.js';
