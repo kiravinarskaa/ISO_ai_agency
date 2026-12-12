@@ -32,11 +32,18 @@ test('missing and oversized data are disclosed, matching rows survive ranking', 
 });
 
 test('latest and last questions prioritize newest source rows over older keyword matches', () => {
-  const evidence = workbookEvidence({ tabs: [{ name: 'Task Ledger', available: true, headers: ['Title', 'Updated At'], rows: [
-    ['Last run completed', '2026-11-06T11:52:23Z'],
-    ['New Gmail inquiry', '2026-12-12T12:14:39Z'],
-  ] }] }, 'What was the last run?');
+  const evidence = workbookEvidence({ tabs: [
+    { name: 'Task Ledger', available: true, headers: ['Title', 'Updated At', 'Project ID'], rows: [
+      ['Last run completed', '2026-11-06T11:52:23Z', 'OLD'],
+      ['New Gmail inquiry', '2026-12-12T12:14:39Z', 'TODAY'],
+    ] },
+    { name: 'Chat History', available: true, headers: ['Speaker', 'Message'], rows: [['Assistant', 'The most recent run was from November.']] },
+  ] }, 'What was the last run?');
   assert.equal(evidence.tabs[0].records[0].row, 3);
   assert.equal(evidence.tabs[0].records[0].cells[0], 'New Gmail inquiry');
+  assert.equal(evidence.latestActivity[0].tab, 'Task Ledger');
+  assert.equal(evidence.latestActivity[0].fields['Project ID'], 'TODAY');
+  assert.equal(evidence.tabs[1].records.length, 0);
+  assert.match(evidence.tabs[1].omittedForRecency, /not run evidence/);
 });
 
