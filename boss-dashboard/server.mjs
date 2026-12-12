@@ -4,6 +4,14 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { executionLedgerToTasks } from "./execution-ledger.mjs";
+import { taskAnswer } from "./task-answers.mjs";
+import { createReadCache } from "./read-cache.mjs";
+import { answerWithOllama } from "./ai-chat.mjs";
+import { readChatWorkbook } from "./sheet-chat-context.mjs";
+import { readTaskSnapshot } from "./task-snapshot.mjs";
+const workbookReads = createReadCache({ ttl: 60_000 });
+const tabChecks = createReadCache({ ttl: 600_000 });
+const chatReads = createReadCache();
 import { decorateRuns, scopedTasks } from "./public/run-model.js";
 import { ARCHIVE_TAB, ARCHIVE_HEADERS, archiveEventsFromRows, changeRunArchives } from "./run-archives.mjs";
 
@@ -17,6 +25,7 @@ const EMPLOYEES = [
   { id: "corrective-action-specialist", name: "Corrective Action Specialist" },
   { id: "readiness-metrics-analyst", name: "Readiness Metrics Analyst" },
   { id: "project-manager", name: "Project Manager" },
+  { id: "council", name: "Council reviewer" },
 ];
 
 // The existing Ledger tab remains the execution history. These new tabs hold
@@ -43,6 +52,9 @@ const SESSION_HOURS = 12;
 const MAX_BODY_BYTES = 32_000;
 // An old ledger status is not proof that a worker process is still running.
 const PROGRESS_STALE_AFTER_MS = 2 * 60 * 60 * 1000;
+const OPENJARVIS_PROPOSAL_TTL_MS = 10 * 60 * 1000;
+const OPENJARVIS_PROPOSALS = new Map();
+const OPENJARVIS_ACTIVE_TURNS = new Map();
 
 function requiredSetting(name) {
   const value = process.env[name]?.trim();
@@ -74,6 +86,10 @@ function spreadsheetId() {
 }
 
 async function ensureTab(sheets, title, headers) {
+  return tabChecks.read(spreadsheetId() + ':' + title, () => verifyTab(sheets, title, headers));
+}
+
+async function verifyTab(sheets, title, headers) {
   const bookId = spreadsheetId();
   const book = await sheets.spreadsheets.get({
     spreadsheetId: bookId,
@@ -182,24 +198,15 @@ function isWebLink(value) {
 }
 
 async function getTasks() {
-  const rows = await readRows(TASK_TAB, TASK_HEADERS);
+  const sheets = await getSheetsClient();
+  await ensureTab(sheets, TASK_TAB, TASK_HEADERS);
+  const includeLedger = await tabChecks.read(spreadsheetId() + ':ledger-present', async () => {
+    const book = await sheets.spreadsheets.get({ spreadsheetId: spreadsheetId(), fields: 'sheets.properties.title' });
+    return (book.data.sheets || []).some(s => s.properties?.title === EXECUTION_LEDGER_TAB);
+  });
+  const { rows, executionRows } = await readTaskSnapshot(sheets, spreadsheetId(), includeLedger);
   const assignedTasks = rows.map(taskFromRow).filter((task) => task.taskId);
-  let executionTasks = [];
-
-  // The agency runner publishes employee stages to the original Ledger tab.
-  // Read it separately so a missing or malformed execution tab cannot stop
-  // the dashboard's normal Task Ledger from loading.
-  try {
-    const sheets = await getSheetsClient();
-    const result = await sheets.spreadsheets.values.get({
-      spreadsheetId: spreadsheetId(),
-      range: quoteTab(EXECUTION_LEDGER_TAB) + "!A1:H",
-    });
-    executionTasks = executionLedgerToTasks(result.data.values || []);
-  } catch (error) {
-    // Do not let a missing execution tab interfere with normal task loading.
-    console.warn("Google Sheet execution progress is unavailable.");
-  }
+  const executionTasks = executionLedgerToTasks(executionRows);
 
   // Keep tasks manually assigned in Task Ledger and show workflow progress
   // from Ledger in the same employee cards and task list.
@@ -286,7 +293,7 @@ async function saveChat(conversationId, speaker, employeeId, message) {
 }
 
 async function getChatHistory(conversationId) {
-  const rows = await readRows(CHAT_TAB, CHAT_HEADERS);
+  const rows = await chatReads.read(spreadsheetId(), () => readRows(CHAT_TAB, CHAT_HEADERS));
   return rows
     .filter((row) => row.cells[0] === conversationId)
     .map((row) => ({
@@ -401,12 +408,15 @@ function startOfWeek(date = new Date()) {
 
 function answerFromTasks(question, selectedEmployee, tasks) {
   const text = question.toLowerCase();
-  const relevant = selectedEmployee
+  const relevant = selectedEmployee && selectedEmployee !== "project-manager"
     ? tasks.filter((task) => task.employeeId === selectedEmployee)
     : tasks;
-  const label = selectedEmployee
+  const label = selectedEmployee && selectedEmployee !== "project-manager"
     ? EMPLOYEES.find((employee) => employee.id === selectedEmployee)?.name || selectedEmployee
     : "the agency";
+
+  const evidenceAnswer = taskAnswer(question, relevant, { label });
+  if (evidenceAnswer && !/\b(today|week)\b/.test(text)) return evidenceAnswer;
 
   if (text.includes("block")) {
     const blocked = relevant.filter((task) => task.status === "Blocked");
@@ -474,7 +484,7 @@ function answerFromTasks(question, selectedEmployee, tasks) {
       STATUSES.map((status) => status + " " + counts[status]).join(", ") + ".";
   }
 
-  return "I can answer from the task ledger about task counts, running work, blocked reasons, and this week's completions. I don't have enough ledger data to answer that question yet.";
+  return "I could not match that question to a supported task query. Try: What runs are incomplete? What is running now? Which tasks are blocked? What reports are available? Answers use the selected dashboard scope; choose Project Manager for an agency-wide summary.";
 }
 
 async function serveFile(response, filename, contentType) {
@@ -727,11 +737,48 @@ async function handleApi(request, response, url, services) {
       json(response, 400, { error: "Check the chat message and selected employee." });
       return;
     }
+    const confirmation = question.match(/^CONFIRM\s+([0-9a-f-]{36})$/i);
+    if (confirmation) {
+      const proposal = OPENJARVIS_PROPOSALS.get(confirmation[1]);
+      let answer;
+      if (!proposal || proposal.conversationId !== conversationId || proposal.expiresAt <= Date.now()) {
+        answer = 'That proposal is expired or belongs to a different chat. Ask the team to prepare a fresh proposal.';
+      } else if (proposal.status === 'confirmed') {
+        answer = `Assignment confirmed. ${proposal.title} is queued for ${proposal.employeeId}.`;
+      } else {
+        const now = new Date().toISOString();
+        const task = { taskId: confirmation[1], timestamp: now, assignedBy: 'Boss via OpenJarvis team chat', employeeId: proposal.employeeId,
+          description: proposal.description, priority: proposal.priority, status: 'Queued', resultLink: '', completionTime: '',
+          title: proposal.title, deadline: proposal.deadline, blockerReason: '', updatedAt: now, executionMode: 'manual', parentTaskId: '', projectId: proposal.projectId };
+        await writeTask(task);
+        proposal.status = 'confirmed';
+        proposal.task = task;
+        answer = `Assignment confirmed. ${proposal.title} is queued for ${proposal.employeeId}.`;
+      }
+      await saveChat(conversationId, 'Boss', employeeId, question);
+      await saveChat(conversationId, employeeId || 'project-manager', employeeId, answer);
+      chatReads.clear();
+      json(response, 200, { answer });
+      return;
+    }
     const data = await dashboardData(services);
-    const answer = answerFromTasks(question, employeeId, scopedTasks(data.tasks,
-      body.view === "history" ? "history" : "current", typeof body.runKey === "string" ? body.runKey : ""));
+    const turnId = process.env.OPENJARVIS_BASE_URL ? crypto.randomUUID() : '';
+    if (turnId) OPENJARVIS_ACTIVE_TURNS.set(turnId, conversationId);
+    let answer;
+    try {
+      answer = await answerWithOllama({ question, employeeId, conversationId, turnId,
+      workbook: await workbookReads.read(spreadsheetId(), async () => readChatWorkbook(await getSheetsClient(), spreadsheetId())),
+      tasks: scopedTasks(data.tasks, body.view === "history" ? "history" : "current", typeof body.runKey === "string" ? body.runKey : ""),
+      history: await getChatHistory(conversationId),
+      scope: (body.view === "history" ? "history" : "current") + (body.runKey ? ' / selected run' : ''),
+      });
+    } finally {
+      if (turnId) OPENJARVIS_ACTIVE_TURNS.delete(turnId);
+    }
     await saveChat(conversationId, "Boss", employeeId, question);
     await saveChat(conversationId, employeeId || "project-manager", employeeId, answer);
+    chatReads.clear();
+    // Workbook snapshots intentionally remain cached for up to one minute.
     json(response, 200, { answer });
     return;
   }
@@ -748,11 +795,104 @@ function missingSheetSettings() {
     .filter((name) => !process.env[name]);
 }
 
+function openJarvisTaskView(task) {
+  return {
+    taskId: String(task.taskId || ''), parentTaskId: String(task.parentTaskId || ''),
+    projectId: String(task.projectId || ''), employeeId: String(task.employeeId || ''),
+    title: String(task.title || '').slice(0, 200), description: String(task.description || '').slice(0, 500),
+    status: String(task.status || ''), priority: String(task.priority || ''),
+    blockerReason: String(task.blockerReason || '').slice(0, 300),
+    updatedAt: String(task.updatedAt || task.timestamp || ''), completionTime: String(task.completionTime || ''),
+  };
+}
+
+function openJarvisAuthorized(request) {
+  const expected = Buffer.from(String(process.env.OPENJARVIS_TOOL_TOKEN || ''));
+  const match = String(request.headers.authorization || '').match(/^Bearer (.+)$/);
+  const supplied = Buffer.from(match?.[1] || '');
+  return expected.length > 0 && expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
+}
+
+async function handleOpenJarvisInternal(request, response, url, services) {
+  if (!openJarvisAuthorized(request)) {
+    json(response, 401, { error: 'Not authorized' });
+    return;
+  }
+  if (url.pathname === '/internal/openjarvis/team-tasks' && request.method === 'GET') {
+    const employeeId = url.searchParams.get('employeeId') || '';
+    const status = url.searchParams.get('status') || '';
+    if ((employeeId && !EMPLOYEES.some(item => item.id === employeeId)) || (status && !STATUSES.includes(status))) {
+      json(response, 400, { error: 'Invalid task filter.' });
+      return;
+    }
+    const tasks = (await services.loadTasks()).filter(task => (!employeeId || task.employeeId === employeeId) && (!status || task.status === status));
+    json(response, 200, { tasks: tasks.slice(0, 80).map(openJarvisTaskView), truncated: tasks.length > 80 });
+    return;
+  }
+  if (url.pathname === '/internal/openjarvis/project-records' && request.method === 'GET') {
+    const projectId = (url.searchParams.get('projectId') || '').trim();
+    if (!/^[A-Za-z0-9._:-]{1,120}$/.test(projectId)) {
+      json(response, 400, { error: 'Project ID is invalid.' });
+      return;
+    }
+    const tasks = (await services.loadTasks()).filter(task => task.projectId === projectId).slice(0, 50).map(openJarvisTaskView);
+    json(response, 200, { projectId, tasks });
+    return;
+  }
+  if (url.pathname === '/internal/openjarvis/task-proposals' && request.method === 'POST') {
+    const body = await readJson(request);
+    if (!body || OPENJARVIS_ACTIVE_TURNS.get(body.turnId) !== body.conversationId) {
+      json(response, 403, { error: 'Task proposals are accepted only during the active dashboard chat turn.' });
+      return;
+    }
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+    if (!/^[0-9a-f-]{36}$/i.test(body.conversationId || '') || !/^[0-9a-f-]{36}$/i.test(body.turnId || '') ||
+      !title || title.length > 120 || !description || description.length > 1800 ||
+      !EMPLOYEES.some(item => item.id === body.employeeId) || !PRIORITIES.includes(body.priority) ||
+      (body.deadline && Number.isNaN(Date.parse(body.deadline))) || (projectId && !/^[A-Za-z0-9._:-]{1,120}$/.test(projectId))) {
+      json(response, 400, { error: 'Task proposal fields are invalid.' });
+      return;
+    }
+    const now = Date.now();
+    for (const [id, item] of OPENJARVIS_PROPOSALS) if (item.expiresAt <= now) OPENJARVIS_PROPOSALS.delete(id);
+    const existing = [...OPENJARVIS_PROPOSALS.entries()].find(([, item]) => item.turnId === body.turnId);
+    if (existing) {
+      json(response, 200, { proposalId: existing[0], expiresAt: new Date(existing[1].expiresAt).toISOString(), requiresConfirmation: true, task: existing[1].summary });
+      return;
+    }
+    const pending = [...OPENJARVIS_PROPOSALS.values()].filter(item => item.conversationId === body.conversationId && item.status === 'pending');
+    if (pending.length >= 3) {
+      json(response, 429, { error: 'This chat already has three pending task proposals.' });
+      return;
+    }
+    const proposalId = crypto.randomUUID();
+    const proposal = { conversationId: body.conversationId, turnId: body.turnId, title, description, employeeId: body.employeeId,
+      priority: body.priority, deadline: body.deadline || '', projectId, expiresAt: now + OPENJARVIS_PROPOSAL_TTL_MS, status: 'pending' };
+    proposal.summary = { title, employeeId: proposal.employeeId, priority: proposal.priority, projectId };
+    OPENJARVIS_PROPOSALS.set(proposalId, proposal);
+    json(response, 201, { proposalId, expiresAt: new Date(proposal.expiresAt).toISOString(), requiresConfirmation: true, task: proposal.summary });
+    return;
+  }
+  json(response, 404, { error: 'OpenJarvis tool route not found.' });
+}
+
 export function createDashboardHandler(services = {}) {
 const dependencies = { loadTasks: getTasks, loadEvents: readArchiveEvents, appendEvents: appendArchiveEvents, ...services };
+const snapshotReads = createReadCache({ ttl: 2_000, now: services.now || Date.now });
+const archiveReads = createReadCache({ ttl: 30_000, now: services.now || Date.now });
+const cachedDependencies = { ...dependencies,
+  loadTasks: () => snapshotReads.read('tasks', dependencies.loadTasks),
+  loadEvents: () => archiveReads.read('events', dependencies.loadEvents),
+};
 return async (request, response) => {
   try {
     const url = new URL(request.url || "/", "http://" + (request.headers.host || "localhost"));
+    if (url.pathname.startsWith('/internal/openjarvis/')) {
+      await handleOpenJarvisInternal(request, response, url, cachedDependencies);
+      return;
+    }
     if (url.pathname.startsWith("/api/")) {
       if (missingLoginSettings().length && url.pathname !== "/api/health") {
         json(response, 503, {
@@ -760,7 +900,15 @@ return async (request, response) => {
         });
         return;
       }
-      await handleApi(request, response, url, dependencies);
+      // Archive writes retain fresh status checks. Chat can reuse the same
+      // short-lived snapshot as polling; other writes invalidate that snapshot.
+      const mutation = request.method !== 'GET' && url.pathname !== '/api/chat';
+      if (mutation) { snapshotReads.clear(); archiveReads.clear(); }
+      try {
+        await handleApi(request, response, url, mutation ? dependencies : cachedDependencies);
+      } finally {
+        if (mutation) { snapshotReads.clear(); archiveReads.clear(); }
+      }
       return;
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -821,4 +969,5 @@ server.listen(port, "0.0.0.0", () => {
   }
 });
 }
+
 

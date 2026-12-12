@@ -28,6 +28,11 @@ function runNode(args, cwd = ROOT) {
     windowsHide: true,
   });
 }
+function fixedClockHook(project) {
+  const hook = path.join(project, "fixed-clock.cjs");
+  fs.writeFileSync(hook, `const NativeDate = Date; const fixed = NativeDate.parse("2026-11-05T12:00:00+05:00"); global.Date = class FixedDate extends NativeDate { constructor(...args) { super(...(args.length ? args : [fixed])); } static now() { return fixed; } };`);
+  return hook;
+}
 
 // Test goal: all seven ISO routine IDs pass their employee runlog validation. Assertions below define the exact expected result.
 test("all seven ISO routine IDs pass their employee runlog validation", () => {
@@ -56,10 +61,13 @@ test("all seven ISO routine IDs pass their employee runlog validation", () => {
 test("each employee can claim, log, and finish in isolated project runtime state", () => {
   const project = fs.mkdtempSync(path.join(PROJECTS, ".runtime-compat-"));
   try {
+    const clock = fixedClockHook(project);
     for (const entry of ACTIVE) {
       const employee = path.join(ROOT, entry.employeeId);
       const guard = path.join(employee, "scripts", "guard.mjs");
       const verdict = runNode([
+        "--require",
+        clock,
         guard,
         entry.routine,
         "--json",
@@ -126,10 +134,13 @@ test("each employee can claim, log, and finish in isolated project runtime state
 test("project runtime path failure is a failed guard, not a successful claim", () => {
   const project = fs.mkdtempSync(path.join(PROJECTS, ".runtime-denied-"));
   try {
+    const clock = fixedClockHook(project);
     fs.writeFileSync(path.join(project, ".employee-runtime"), "blocking file");
     const entry = ACTIVE[0],
       employee = path.join(ROOT, entry.employeeId);
     const result = runNode([
+      "--require",
+      clock,
       path.join(employee, "scripts", "guard.mjs"),
       entry.routine,
       "--json",
@@ -152,6 +163,7 @@ test("project runtime path failure is a failed guard, not a successful claim", (
 test("EPERM while opening the lease claim is reported as failed without a false claim", () => {
   const project = fs.mkdtempSync(path.join(PROJECTS, ".runtime-eperm-"));
   try {
+    const clock = fixedClockHook(project);
     const hook = path.join(project, "deny-lease.cjs");
     fs.writeFileSync(
       hook,
@@ -162,6 +174,8 @@ test("EPERM while opening the lease claim is reported as failed without a false 
     const result = runNode([
       "--require",
       hook,
+      "--require",
+      clock,
       path.join(employee, "scripts", "guard.mjs"),
       entry.routine,
       "--json",
