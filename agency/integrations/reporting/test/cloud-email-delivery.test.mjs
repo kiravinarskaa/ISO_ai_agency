@@ -40,6 +40,18 @@ function fixture(t) {
     fs.writeFileSync(outputPath, text);
     manifest.agents.push({ employeeId, routine, status: "completed", finishedAt: manifest.finishedAt, validation: { valid: true }, outputExists: true, subprocessExitStatus: 0, outputPath, outputHash: hash(text) });
   }
+  const councilText = "# Council review\n\n## Executive view\nThe report is grounded.\n\n## Critical issues\nNo unsupported claims identified.\n\n## Feedback to Project Manager\nKeep caveats visible.\n\n## Revision checklist\n- Preserve evidence limitations.\n";
+  const councilPath = path.join(projectRoot, "working/council-review.md");
+  fs.writeFileSync(councilPath, councilText);
+  const councilHash = hash(councilText);
+  manifest.councilReview = {
+    status: "completed", outputPath: councilPath, outputHash: councilHash,
+    validation: { valid: true },
+    projectManagerRevision: {
+      status: "completed", reviewedFeedbackHash: councilHash,
+      outputHash: manifest.agents.at(-1).outputHash,
+    },
+  };
   manifest.finalReportDocx = buildFinalDocx(projectRoot, manifest);
   const manifestPath = path.join(projectRoot, "logs/demo-runs/run-test/manifest.json");
   fs.writeFileSync(manifestPath, JSON.stringify(manifest));

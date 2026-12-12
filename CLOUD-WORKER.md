@@ -10,7 +10,7 @@ See [Architecture and workflow](ARCHITECTURE.md) for the system map and [Cloud e
 
 The worker polls the Google Sheets `Task Ledger` for queued rows whose `Execution Mode` is `synthetic-eight-agent`. The dashboard's **Run the full eight-agent synthetic demo** option creates an eligible task. Ordinary manual tasks, including named-employee assignments, are not executed by the worker.
 
-The worker processes one job at a time through the shared eight-role runner. It records stage progress in Sheets and saves validated final reports in `Run Outputs`. When `EMAIL_INTAKE_ENABLED=true`, it also polls Gmail using a read-only grant, stages messages, and runs them through Client Manager classification. Incomplete, suspicious, or held requests remain available for review.
+The worker processes one job at a time through the shared eight-role runner, then runs Council as a separate review stage and returns feedback to the Project Manager for a validated revision. The dashboard records eight worker stages plus Council. Only after the revision validates does the worker save the final report in `Run Outputs` or queue an enabled customer email. If a run stops, the blocked parent task shows the failed stage, issue, explanation, and suggested fix. The task links to internal workflow feedback in `Run Outputs`; valid Council notes are included when available. This entry is not a customer report, and stopped runs are never emailed. When `EMAIL_INTAKE_ENABLED=true`, it also polls Gmail using a read-only grant, stages messages, and runs them through Client Manager classification. Incomplete, suspicious, or held requests remain available for review.
 
 ## Ollama Cloud execution
 
@@ -63,4 +63,5 @@ If a task remains queued, inspect its `Execution Mode`. If a run stops, review s
 - Dashboard `Task Ledger`, agency `Ledger`, `Run Outputs`, and `Email Delivery` contain different records.
 - Gmail API acceptance is not proof that a message reached the recipient's inbox. Ambiguous sends require review and must not be blindly replayed.
 - Historical manifests and dashboard rows describe earlier runs. Verify a fresh end-to-end run before claiming current service behavior is successful.
+
 

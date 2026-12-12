@@ -16,6 +16,7 @@ const EMPLOYEES = [
   { id: "corrective-action-specialist", name: "Corrective Action Specialist" },
   { id: "readiness-metrics-analyst", name: "Readiness Metrics Analyst" },
   { id: "project-manager", name: "Project Manager" },
+  { id: "council", name: "Council reviewer" },
 ];
 
 // The existing Ledger tab remains the execution history. These new tabs hold
@@ -681,4 +682,5 @@ server.listen(port, "0.0.0.0", () => {
     console.log("Google Sheet is not connected yet; the dashboard will show an empty state until configured.");
   }
 });
+
 

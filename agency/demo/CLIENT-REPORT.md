@@ -6,8 +6,12 @@ The repaired draft must pass the same checks before atomic publication. Both
 requests share one timeout budget and token usage is combined. Billing/provider,
 timeout, truncated-response and non-PM failures do not trigger this repair.
 
-The Project Manager creates an internal management assessment with execution
-metadata for the boss and audit trail. The customer DOCX uses an allowlisted
+The Project Manager creates an initial internal management assessment. An
+independent Council agent reviews that draft against all eight worker outputs,
+writes actionable feedback, and returns it to the Project Manager. The Project
+Manager revises the report before the customer DOCX is built. A failed Council
+review or failed revision leaves the run incomplete and prevents customer report
+delivery. Council notes stay internal. The customer DOCX uses an allowlisted
 projection containing only the executive summary, review scope, client-provided
 information, evidence requests, points to confirm, findings, recommendations,
 action plan and limitations. Internal workflow sections are not exported.
