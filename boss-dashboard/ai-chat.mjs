@@ -1,8 +1,102 @@
+function latestWorkbookRow(workbook, tabName) {
+  const tab = (workbook?.tabs || []).find(item => item.name === tabName);
+  if (!tab?.headers?.length) return null;
+  const timeColumns = tab.headers.map((header, index) => ({ name: String(header).trim().toLowerCase(), index }))
+    .filter(column => ['timestamp', 'updated at', 'completion time'].includes(column.name));
+  const rows = (tab.rows || []).map((cells, index) => {
+    const dates = timeColumns.map(column => Date.parse(String(cells[column.index] || ''))).filter(Number.isFinite);
+    const instant = dates.length ? Math.max(...dates) : NaN;
+    return { cells, rowNumber: index + 2, instant };
+  }).filter(row => Number.isFinite(row.instant)).sort((a, b) => b.instant - a.instant);
+  const latest = rows[0];
+  if (!latest) return null;
+  const value = (...names) => {
+    const index = tab.headers.findIndex(header => names.some(name => String(header).trim().toLowerCase() === name.toLowerCase()));
+    return index < 0 ? '' : String(latest.cells[index] || '').trim();
+  };
+  return { tab, ...latest, value };
+}
+
+function formatTashkentTime(instant) {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Tashkent', day: '2-digit', month: 'short', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', hour12: true,
+  }).format(instant) + ' Asia/Tashkent';
+}
+
+function answerLatestRunFromWorkbook(question, workbook) {
+  const prompt = String(question || '');
+  if (!/\\b(latest|last|newest|today|recent|most recent)\\b/i.test(prompt) ||
+      !/\\b(run|execution|workflow)\\b/i.test(prompt)) return null;
+  const task = latestWorkbookRow(workbook, 'Task Ledger');
+  const ledger = latestWorkbookRow(workbook, 'Ledger');
+  const output = latestWorkbookRow(workbook, 'Run Outputs');
+  const council = latestWorkbookRow(workbook, 'Council Activity');
+  if (!task && !ledger && !output && !council) return null;
+
+  const lines = [];
+  if (task) {
+    const title = task.value('Title', 'Task Description') || 'Untitled task';
+    const status = task.value('Status') || 'status not recorded';
+    const employee = task.value('Agent Name', 'Employee ID');
+    const taskId = task.value('Task ID');
+    const projectId = task.value('Project ID');
+    const resultLink = task.value('Output / Result Link');
+    const timestamp = task.value('Updated At', 'Completion Time', 'Timestamp');
+    lines.push(`Newest recorded task (Task Ledger row ${task.rowNumber}): ${title} — ${status}${employee ? `; agent: ${employee}` : ''}.`);
+    if (projectId) lines.push(`Project: ${projectId}.`);
+    if (taskId) lines.push(`Task ID: ${taskId}.`);
+    if (timestamp) lines.push(`Updated: ${formatTashkentTime(Date.parse(timestamp))}.`);
+    lines.push(resultLink ? `Result link: ${resultLink}.` : 'No result link is recorded for this task.');
+  }
+  if (ledger) {
+    const routine = ledger.value('routine', 'Routine');
+    const projectId = ledger.value('project_id', 'Project ID');
+    const employee = ledger.value('employee_id', 'Employee ID');
+    const runId = ledger.value('run_id', 'Run ID');
+    const status = ledger.value('execution_status', 'Execution Status');
+    const artifact = ledger.value('artifact_basename', 'Artifact Basename');
+    const validation = ledger.value('validation_status', 'Validation Status');
+    const timestamp = ledger.value('timestamp', 'Timestamp');
+    lines.push(`Newest full execution (Ledger row ${ledger.rowNumber}): ${routine || 'routine not recorded'} — ${status || 'status not recorded'}${validation ? ` (${validation})` : ''}.`);
+    if (projectId) lines.push(`Project: ${projectId}.`);
+    if (employee) lines.push(`Agent: ${employee}.`);
+    if (runId) lines.push(`Run ID: ${runId}.`);
+    if (artifact) lines.push(`Artifact: ${artifact}.`);
+    if (timestamp) lines.push(`Timestamp: ${formatTashkentTime(Date.parse(timestamp))}.`);
+  }
+  if (output) {
+    const projectId = output.value('Project ID');
+    const timestamp = output.value('Updated At', 'Timestamp');
+    const title = projectId ? ` for project ${projectId}` : '';
+    lines.push(`Newest saved report output (Run Outputs row ${output.rowNumber})${title}${timestamp ? ` was updated ${formatTashkentTime(Date.parse(timestamp))}` : ''}.`);
+  }
+  if (council) {
+    const phase = council.value('Phase');
+    const status = council.value('Status');
+    const projectId = council.value('Project ID');
+    const timestamp = council.value('Timestamp');
+    lines.push(`Newest Council review (Council Activity row ${council.rowNumber}): ${phase || 'phase not recorded'} — ${status || 'status not recorded'}${projectId ? `; project ${projectId}` : ''}${timestamp ? `; ${formatTashkentTime(Date.parse(timestamp))}` : ''}.`);
+  }
+  if (task && ledger) {
+    const taskProject = task.value('Project ID');
+    const outputMatchesTask = (workbook?.tabs || []).find(tab => tab.name === 'Run Outputs')?.rows?.some(cells => {
+      const projectIndex = output?.tab.headers.findIndex(header => String(header).trim().toLowerCase() === 'project id') ?? -1;
+      const parentIndex = output?.tab.headers.findIndex(header => String(header).trim().toLowerCase() === 'parent task id') ?? -1;
+      const taskId = task.value('Task ID');
+      return (projectIndex >= 0 && taskProject && String(cells[projectIndex] || '') === taskProject) ||
+        (parentIndex >= 0 && taskId && String(cells[parentIndex] || '') === taskId);
+    }) || false;
+    if (!outputMatchesTask) lines.push('The Task Ledger entry is not proof of a complete report run; there is no matching report output recorded for that task.');
+  }
+  return lines.join('\\n');
+}
+
 import { runKeyFor } from './public/run-model.js';
 import { workbookEvidence } from './sheet-chat-context.mjs';
 // Read-only conversational assistant. No tools, credentials or email contents
 // are provided to the model; it receives only the authorized dashboard scope.
-export async function answerWithOllama({ question, employeeId, tasks, history = [], scope = 'current', workbook, conversationId = '', turnId = '' }, { env = process.env, fetchImpl = fetch } = {}) {
+export async function answerWithOllama({ question, employeeId, tasks, history = [], scope = 'current', workbook, conversationId = '', turnId = '' }, { env = process.env, fetchImpl = fetch } = {}) {\n  const latestRunAnswer = answerLatestRunFromWorkbook(question, workbook);\n  if (latestRunAnswer) return latestRunAnswer;
   // Prefer the configured OpenJarvis orchestrator so Ask the team uses its
   // connected agents and MCP tools. Keep Ollama as a compatibility fallback.
   const openJarvis = Boolean(env.OPENJARVIS_BASE_URL);
