@@ -1,18 +1,17 @@
+// Kept as a display/test list for the standard workbook; reads use live metadata
+// so new customer-created tabs are included without a code change.
 export const CHAT_TABS = ['Ledger', 'Task Ledger', 'Chat History', 'Run Outputs', 'Dashboard Archives', 'Email Delivery'];
 
-// One metadata read and one batch read for the entire workbook snapshot.
-// Missing tabs are reported, never created by chat.
+// One metadata read and one batch read for every tab in the workbook snapshot.
 export async function readChatWorkbook(sheets, spreadsheetId) {
-  const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties.title' });
-  const available = new Set((metadata.data.sheets || []).map(s => s.properties.title));
-  const present = CHAT_TABS.filter(name => available.has(name));
-  const result = present.length ? await sheets.spreadsheets.values.batchGet({ spreadsheetId,
-    ranges: present.map(name => "'" + name.replaceAll("'", "''") + "'"),
+  const metadata = await sheets.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties.title,sheets.properties.sheetId' });
+  const names = [...new Set((metadata.data.sheets || []).map(s => s.properties?.title).filter(name => typeof name === 'string' && name.length))];
+  const result = names.length ? await sheets.spreadsheets.values.batchGet({ spreadsheetId,
+    ranges: names.map(name => "'" + name.replaceAll("'", "''") + "'"),
   }) : { data: { valueRanges: [] } };
-  return { readAt: new Date().toISOString(), tabs: CHAT_TABS.map(name => {
-    const index = present.indexOf(name);
-    const values = index < 0 ? [] : result.data.valueRanges?.[index]?.values || [];
-    return { name, available: index >= 0, headers: values[0] || [], rows: values.slice(1) };
+  return { readAt: new Date().toISOString(), tabs: names.map((name, index) => {
+    const values = result.data.valueRanges?.[index]?.values || [];
+    return { name, available: true, headers: values[0] || [], rows: values.slice(1) };
   }) };
 }
 
@@ -34,3 +33,4 @@ export function workbookEvidence(snapshot, question) {
       includedRows: records.length, truncated: records.length < tab.rows.length, records };
   }) };
 }
+
