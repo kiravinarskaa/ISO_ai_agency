@@ -34,7 +34,7 @@ Each run records a manifest and per-role records beneath `logs/demo-runs/<run-id
 
 ## Validation and report export
 
-Node.js checks project boundaries, declared input dependencies, role installation metadata, guards, executor preflight, output structure, required evidence sections, management-report requirements, and output integrity. It then packages the PM synthesis as `working/final-agency-report.docx`. Export failure leaves the overall run incomplete. Checks are structural: they do not verify client claims, prove controls operate, or establish certification. Review report facts and rendered layout before external delivery.
+Node.js checks project boundaries, declared input dependencies, role installation metadata, guards, executor preflight, output structure, required evidence sections, management-report requirements, and output integrity. After the eight specialist roles complete, Council reviews the PM draft against their evidence and returns specific feedback. The PM revises the report once; Council or revision failure leaves the run incomplete. The runner then packages the revised PM report as `working/final-agency-report.docx`. Council is an AI quality review, not independent proof of facts, control operation, or certification. Structural checks also cannot prove those claims. Review report facts and rendered layout before external delivery.
 
 The customer DOCX is an allowlisted projection of the internal PM synthesis. See [customer report generation](CLIENT-REPORT.md) and the [Word report contract](../PROJECT-MANAGER-DOCX.md). The cloud worker attaches a validated DOCX only when its separate email-delivery policy is enabled; the local completion notice does not attach the report.
 

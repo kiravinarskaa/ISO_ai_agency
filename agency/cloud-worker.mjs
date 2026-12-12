@@ -13,7 +13,7 @@ import http from "node:http";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { google } from "googleapis";
-import { runDemo, ROSTER } from "./demo/run-demo.mjs";
+import { runDemo, ROSTER, COUNCIL_REVIEW } from "./demo/run-demo.mjs";
 import { sanitizeDiagnostic } from "./orchestrator/orchestrator.mjs";
 import { usesDirectOllama } from "./orchestrator/ollama-direct.mjs";
 import { emailDeliveryConfig, createCloudEmailDelivery } from "./integrations/reporting/cloud-email-delivery.mjs";
@@ -93,9 +93,10 @@ const OUTPUT_HEADERS = [
   "Parent Task ID", "Project ID", "Updated At", "Run Status", "Final Report (Markdown)",
 ];
 
-const EMPLOYEE_NAMES = new Map(ROSTER.map((employee) => [
+const EMPLOYEE_NAMES = new Map([...ROSTER, COUNCIL_REVIEW].map((employee) => [
   employee.employeeId,
-  employee.employeeId.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+  employee.employeeId === "council" ? "Council" :
+    employee.employeeId.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
 ]));
 
 function spreadsheetId() {
@@ -329,6 +330,29 @@ async function createEmployeeRows(sheets, parent, projectId, executionMode = "sy
       projectId,
     });
     stages.set(employee.employeeId, task);
+  }
+  if (!stages.has(COUNCIL_REVIEW.employeeId)) {
+    const now = new Date().toISOString();
+    const task = await appendTask(sheets, {
+      rowNumber: 0,
+      taskId: crypto.randomUUID(),
+      timestamp: now,
+      assignedBy: "Cloud worker",
+      employeeId: COUNCIL_REVIEW.employeeId,
+      description: "Independent report review followed by Project Manager revision in " + parent.taskId,
+      priority: parent.priority,
+      status: "Queued",
+      resultLink: "",
+      completionTime: "",
+      title: parent.title + " - Council review",
+      deadline: parent.deadline,
+      blockerReason: "",
+      updatedAt: now,
+      executionMode: executionMode + "-council-stage",
+      parentTaskId: parent.taskId,
+      projectId,
+    });
+    stages.set(COUNCIL_REVIEW.employeeId, task);
   }
   return stages;
 }

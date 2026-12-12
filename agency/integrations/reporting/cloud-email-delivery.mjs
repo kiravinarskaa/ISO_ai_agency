@@ -104,6 +104,18 @@ export function prepareValidatedReport(projectRoot, projectId, manifestRelative)
   const manifestPath = safeFile(projectRoot, manifestRelative);
   const manifest = readJson(manifestPath);
   validateManifest(manifest, manifestPath, { projectId, employeeIds: ROLES }, { projectRoot });
+  const council = manifest.councilReview;
+  const projectManager = manifest.agents.find(agent => agent.employeeId === "project-manager");
+  if (council?.status !== "completed" ||
+      council.validation?.valid !== true ||
+      council.outputPath !== path.join(projectRoot, "working", "council-review.md") ||
+      !council.outputHash || digest(fs.readFileSync(safeFile(projectRoot, "working/council-review.md"))) !== council.outputHash ||
+      council.projectManagerRevision?.status !== "completed" ||
+      council.projectManagerRevision.reviewedFeedbackHash !== council.outputHash ||
+      council.projectManagerRevision.outputHash !== projectManager?.outputHash ||
+      !manifest.finalReportDocx?.sources?.some(source =>
+        source.name === "final-agency-report.md" && source.sha256 === projectManager?.outputHash))
+    fail("EMAIL_COUNCIL_REVIEW_INVALID");
   for (const agent of manifest.agents) {
     const data = fs.readFileSync(safeFile(projectRoot, "working/" + path.basename(agent.outputPath)));
     if (!agent.outputHash || digest(data) !== agent.outputHash) fail("EMAIL_ARTIFACT_CHANGED");

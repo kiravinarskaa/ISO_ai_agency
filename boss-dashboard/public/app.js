@@ -9,6 +9,7 @@ const EMPLOYEES = [
   { id: "corrective-action-specialist", name: "Corrective Action Specialist" },
   { id: "readiness-metrics-analyst", name: "Readiness Metrics Analyst" },
   { id: "project-manager", name: "Project Manager" },
+  { id: "council", name: "Council reviewer" },
 ];
 const STATUSES = ["Queued", "In Progress", "Blocked", "Completed"];
 const PRIORITIES = ["Low", "Normal", "High", "Urgent"];

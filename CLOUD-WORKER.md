@@ -10,7 +10,7 @@ See [Architecture and workflow](ARCHITECTURE.md) for the system map and [Cloud e
 
 The worker polls the Google Sheets `Task Ledger` for queued rows whose `Execution Mode` is `synthetic-eight-agent`. The dashboard's **Run the full eight-agent synthetic demo** option creates an eligible task. Ordinary manual tasks, including named-employee assignments, are not executed by the worker.
 
-The worker processes one job at a time through the shared eight-role runner. It records stage progress in Sheets and saves validated final reports in `Run Outputs`. When `EMAIL_INTAKE_ENABLED=true`, it also polls Gmail using a read-only grant, stages messages, and runs them through Client Manager classification. Incomplete, suspicious, or held requests remain available for review.
+The worker processes one job at a time through the shared eight-role runner, then runs Council as a separate review stage and returns feedback to the Project Manager for a validated revision. The dashboard records eight worker stages plus Council. Only after the revision validates does the worker save the final report in `Run Outputs` or queue an enabled customer email. When `EMAIL_INTAKE_ENABLED=true`, it also polls Gmail using a read-only grant, stages messages, and runs them through Client Manager classification. Incomplete, suspicious, or held requests remain available for review.
 
 ## Ollama Cloud execution
 
