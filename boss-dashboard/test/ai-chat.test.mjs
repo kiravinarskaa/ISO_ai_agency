@@ -74,6 +74,10 @@ test('Ask the team prefers the private OpenJarvis orchestrator and includes dyna
   assert.equal(answer, 'The customer asks for scope clarification.');
   assert.match(sent.messages[0].content, /Customer's Notes/);
   assert.match(sent.messages[0].content, /OpenJarvis orchestrator/);
+  assert.match(sent.messages[0].content, /one short paragraph, usually one to three sentences/);
+  assert.match(sent.messages[0].content, /prepare a proposal first, then say it is not queued/);
+  assert.match(sent.messages[0].content, /exactly CONFIRM <proposal_id>/);
+  assert.doesNotMatch(sent.messages[0].content, /Ask for exact confirmation before a task proposal/);
   assert.match(sent.messages.at(-1).content, /Customer''s Notes|Customer's Notes/);
 });
 test('configuration and provider failures are explicit, with no canned fallback', async () => {
