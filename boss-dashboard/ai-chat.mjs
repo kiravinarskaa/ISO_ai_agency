@@ -97,7 +97,8 @@ import { workbookEvidence } from './sheet-chat-context.mjs';
 // Read-only conversational assistant. No tools, credentials or email contents
 // are provided to the model; it receives only the authorized dashboard scope.
 export async function answerWithOllama({ question, employeeId, tasks, history = [], scope = 'current', workbook, conversationId = '', turnId = '' }, { env = process.env, fetchImpl = fetch } = {}) {
-  const latestRunAnswer = answerLatestRunFromWorkbook(question, workbook);\n  if (latestRunAnswer) return latestRunAnswer;
+  const latestRunAnswer = answerLatestRunFromWorkbook(question, workbook);
+  if (latestRunAnswer) return latestRunAnswer;
   // Prefer the configured OpenJarvis orchestrator so Ask the team uses its
   // connected agents and MCP tools. Keep Ollama as a compatibility fallback.
   const openJarvis = Boolean(env.OPENJARVIS_BASE_URL);
