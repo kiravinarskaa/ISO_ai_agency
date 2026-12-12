@@ -64,3 +64,4 @@ If a task remains queued, inspect its `Execution Mode`. If a run stops, review s
 - Gmail API acceptance is not proof that a message reached the recipient's inbox. Ambiguous sends require review and must not be blindly replayed.
 - Historical manifests and dashboard rows describe earlier runs. Verify a fresh end-to-end run before claiming current service behavior is successful.
 
+
