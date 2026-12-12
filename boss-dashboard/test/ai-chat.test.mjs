@@ -15,6 +15,36 @@ test('older in-progress evidence survives detail truncation with full stale and 
     return Response.json({ choices: [{ message: { content: 'No recently active work; one stale record.' } }] });
   } });
 });
+test('latest run questions give the newest Task Ledger record and distinguish the older full execution', async () => {
+  let providerCalled = false;
+  const workbook = { tabs: [
+    { name: 'Task Ledger', headers: ['Task ID', 'Agent Name', 'Status', 'Title', 'Output / Result Link', 'Updated At', 'Project ID'], rows: [
+      ['older-task', 'client-manager', 'Blocked', 'Old inquiry', '', '2026-12-09T11:25:38.961Z', 'INTAKE-OLD'],
+      ['today-task', 'client-manager', 'Completed', 'New Gmail inquiry', '', '2026-12-12T12:14:39.193Z', 'INTAKE-TODAY'],
+    ] },
+    { name: 'Ledger', headers: ['run_id', 'project_id', 'employee_id', 'routine', 'execution_status', 'artifact_basename', 'validation_status', 'timestamp'], rows: [
+      ['old-run', 'INTAKE-OLD', 'project-manager', 'coordinate-readiness-project', 'completed', 'final-agency-report.md', 'validated', '2026-11-06T11:52:23.362Z'],
+    ] },
+    { name: 'Run Outputs', headers: ['Parent Task ID', 'Project ID', 'Updated At', 'Run Status'], rows: [
+      ['prior-task', 'INTAKE-PRIOR', '2026-12-08T14:16:56.625Z', 'saved'],
+    ] },
+    { name: 'Council Activity', headers: ['Project ID', 'Parent Task ID', 'Timestamp', 'Phase', 'Status'], rows: [],
+    },
+  ] };
+  const answer = await answerWithOllama({ question: 'What was the last run?', tasks: [], workbook }, { env, fetchImpl: async () => {
+    providerCalled = true;
+    throw new Error('Latest sheet facts should be answered directly.');
+  } });
+  assert.equal(providerCalled, false);
+  assert.match(answer, /Newest recorded task \(Task Ledger row 3\): New Gmail inquiry — Completed; agent: client-manager/);
+  assert.match(answer, /Project: INTAKE-TODAY/);
+  assert.match(answer, /Task ID: today-task/);
+  assert.match(answer, /12 Dec 2026, 5:14 pm Asia\/Tashkent/);
+  assert.match(answer, /No result link is recorded for this task/);
+  assert.match(answer, /Newest full execution \(Ledger row 2\): coordinate-readiness-project — completed \(validated\)/);
+  assert.match(answer, /there is no matching report output recorded for that task/);
+});
+
 test('normal wording reaches the model with scoped evidence and conversation', async () => {
   let body;
   const answer = await answerWithOllama({ question: 'Which runs are complete?', employeeId: 'client-manager', tasks: [
