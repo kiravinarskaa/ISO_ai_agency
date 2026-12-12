@@ -214,3 +214,8 @@ being replaced with keyword-based answers. Detailed context is limited to the
 150 most recently updated scoped tasks, with full task status totals and an
 explicit truncation indicator. Task records cannot verify email delivery.
 
+
+
+## Council review before customer delivery
+
+After the eight workers finish, Council reviews the Project Manager draft against all worker artifacts. The Project Manager revises once from Council feedback. A customer report is eligible for delivery only after both review and revision validate. If the workflow blocks, the internal run output records the failing stage, issue, explanation, and suggested fix.

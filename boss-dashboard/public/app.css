@@ -174,7 +174,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--mint); outline: 
 .chat-bubble { max-width: min(90%, 700px); padding: 10px 12px; border-radius: 10px; background: #1c2b40; color: var(--text); font-size: .8rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-bubble.boss { justify-self: end; background: #143b38; }
 .chat-bubble small { display: block; margin-bottom: 4px; color: var(--muted); font-size: .64rem; }
-.chat-form { display: grid; grid-template-columns: 1fr auto; gap: 9px; padding: 12px; border-top: 1px solid var(--line); }
+.chat-form { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 9px; padding: 12px; border-top: 1px solid var(--line); }
+.chat-form textarea { min-height: 48px; max-height: 220px; padding: 11px 12px; resize: vertical; line-height: 1.45; }
 .app-footer { padding: 22px 0 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .72rem; }
 .notice { margin-bottom: 20px; padding: 12px 14px; border-radius: 8px; font-size: .82rem; }
 .notice.error { border: 1px solid #62353d; background: #2b1b25; color: #ffacb0; }

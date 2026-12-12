@@ -10,6 +10,7 @@ const EMPLOYEES = [
   { id: "corrective-action-specialist", name: "Corrective Action Specialist" },
   { id: "readiness-metrics-analyst", name: "Readiness Metrics Analyst" },
   { id: "project-manager", name: "Project Manager" },
+  { id: "council", name: "Council reviewer" },
 ];
 const STATUSES = ["Queued", "In Progress", "Blocked", "Completed"];
 const PRIORITIES = ["Low", "Normal", "High", "Urgent"];
@@ -247,7 +248,8 @@ function renderTasks() {
       '<option ' + (status === task.status ? "selected" : "") + ">" + status + "</option>",
     ).join("");
     const link = task.resultLink && safeWebLink(task.resultLink)
-      ? '<a href="' + escapeAttribute(task.resultLink) + '" target="_blank" rel="noopener">Open result</a>'
+      ? '<a href="' + escapeAttribute(task.resultLink) + '" target="_blank" rel="noopener">' +
+        (task.status === "Blocked" && task.parentTaskId === task.taskId ? "Open workflow feedback" : "Open result") + "</a>"
       : '<span class="muted">' + (task.resultLink ? "Result link is not valid" : "No result link yet") + "</span>";
     return '<article class="task-card" data-task-id="' + escapeAttribute(task.taskId) + '">' +
       '<div class="task-topline"><div><h3>' + escapeHtml(task.title) + "</h3>" +
@@ -321,9 +323,14 @@ function renderChat(messages) {
       (message.speaker === "project-manager" ? "Project Manager" : employeeName(message.employeeId));
     return '<div class="chat-bubble ' + (isBoss ? "boss" : "") + '">' +
       "<small>" + escapeHtml(speaker) + " · " + escapeHtml(formatDate(message.timestamp)) +
-      "</small>" + escapeHtml(message.message) + "</div>";
+      "</small>" + formatChatMessage(message.message) + "</div>";
   }).join("");
   history.scrollTop = history.scrollHeight;
+}
+
+function formatChatMessage(value) {
+  // Render the limited Markdown emphasis used by model answers after escaping all content.
+  return escapeHtml(value).replace(/\\?\*\\?\*([^*\n]+)\\?\*\\?\*/g, "<strong>$1</strong>");
 }
 
 function escapeHtml(value) {
@@ -697,6 +704,13 @@ $("#chat-form").addEventListener("submit", async (event) => {
     showError(error.message);
   } finally {
     button.disabled = false;
+  }
+});
+
+$("#chat-message").addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    $("#chat-form").requestSubmit();
   }
 });
 
