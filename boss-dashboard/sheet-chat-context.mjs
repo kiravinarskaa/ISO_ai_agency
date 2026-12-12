@@ -18,10 +18,13 @@ export async function readChatWorkbook(sheets, spreadsheetId) {
 export function workbookEvidence(snapshot, question) {
   if (!snapshot) return { available: false, reason: 'Workbook snapshot was not loaded.' };
   const terms = [...new Set(String(question || '').toLowerCase().match(/[\p{L}\p{N}-]{3,}/gu) || [])];
+  const asksForLatest = /\b(latest|last|newest|today|current|yesterday|most recent)\b/i.test(String(question || ''));
   return { readAt: snapshot.readAt, scope: 'Entire configured workbook; independent of dashboard filters', tabs: snapshot.tabs.map(tab => {
     let remaining = 16_000;
     const ranked = tab.rows.map((cells, i) => ({ row: i + 2, cells, score: terms.reduce((sum, term) => sum + (JSON.stringify(cells).toLowerCase().includes(term) ? 1 : 0), 0) }))
-      .sort((a, b) => b.score - a.score || b.row - a.row);
+      // For recency questions, don't let an old row win just because it
+      // repeats the query words. Newest source rows are the useful evidence.
+      .sort(asksForLatest ? (a, b) => b.row - a.row : (a, b) => b.score - a.score || b.row - a.row);
     const records = [];
     for (const record of ranked) {
       const size = JSON.stringify(record.cells).length;
