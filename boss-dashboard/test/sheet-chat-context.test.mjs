@@ -31,3 +31,12 @@ test('missing and oversized data are disclosed, matching rows survive ranking', 
   assert.equal(evidence.tabs[1].records[0].cells[0], 'needle');
 });
 
+test('latest and last questions prioritize newest source rows over older keyword matches', () => {
+  const evidence = workbookEvidence({ tabs: [{ name: 'Task Ledger', available: true, headers: ['Title', 'Updated At'], rows: [
+    ['Last run completed', '2026-11-06T11:52:23Z'],
+    ['New Gmail inquiry', '2026-12-12T12:14:39Z'],
+  ] }] }, 'What was the last run?');
+  assert.equal(evidence.tabs[0].records[0].row, 3);
+  assert.equal(evidence.tabs[0].records[0].cells[0], 'New Gmail inquiry');
+});
+
