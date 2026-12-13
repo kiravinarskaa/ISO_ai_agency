@@ -39,7 +39,7 @@ test("clarification permits only latest verified plain-text inquiry and approved
     missingInformation: ["objective", "proposed scope", "operating locations", "source-backed client information"], clarificationEnabled: true,
   }), true);
   assert.deepEqual(CLARIFICATION_FIELDS, ["objective", "proposed scope", "operating locations", "source-backed client information"]);
-  assert.equal(CLARIFICATION_FIELDS.length, 5);
+  assert.equal(CLARIFICATION_FIELDS.length, 4);
 });
 
 test("clarification is held for stale, unverified, attachment-review, disabled, and unsupported requests", () => {
@@ -50,6 +50,6 @@ test("clarification is held for stale, unverified, attachment-review, disabled, 
     [{ source: { ...source, attachmentsRequireReview: true } }, "CLARIFICATION_ATTACHMENT_REVIEW"],
     [{ clarificationEnabled: false }, "CLARIFICATION_DISABLED"],
     [{ missingInformation: ["send me the entire email"] }, "CLARIFICATION_FIELDS_INVALID"],
-    [{ missingInformation: CLARIFICATION_FIELDS }, "CLARIFICATION_FIELDS_INVALID"],
+    [{ missingInformation: [...CLARIFICATION_FIELDS, "objective"] }, "CLARIFICATION_FIELDS_INVALID"],
   ]) assert.throws(() => validateCustomerClarification({ ...base, ...patch }), { code });
 });
