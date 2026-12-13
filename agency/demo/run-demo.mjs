@@ -1032,17 +1032,15 @@ export async function runDemo({
         preflight ||
         ((s, e, root, proj) => restrictedPreflight(s, e, root, proj));
       await effectivePreflight(settings, entry, employeeRoot, projectRoot);
-      const promptWorkflow =
-        workflow ||
-        ROSTER.map((row) => statuses.get(row.employeeId))
-          .filter(Boolean)
-          .map((row) => ({
-            employeeId: row.employeeId,
-            routine: row.routine,
-            status: row.status,
-            validation: row.validation,
-            blocker: row.blocker || row.failure || null,
-          }));
+      const promptWorkflow = ROSTER.map((row) => statuses.get(row.employeeId))
+        .filter(Boolean)
+        .map((row) => ({
+          employeeId: row.employeeId,
+          routine: row.routine,
+          status: row.status,
+          validation: row.validation,
+          blocker: row.blocker || row.failure || null,
+        }));
       const prompt = buildAgentPrompt(
         entry,
         employeeRoot,
