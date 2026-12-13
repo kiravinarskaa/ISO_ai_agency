@@ -614,15 +614,15 @@ async function updateEmailProgress(sheets, stages, progress) {
   workerLog(`Employee ${progress.employeeId}: ${task.status}`);
 }
 
-async function runEligibleEmailProject(sheets, settings, parent, projectId, paths) {
+async function runEligibleEmailProject(sheets, settings, parent, projectId, paths, { allowClarification = true } = {}) {
   const projectRoot = path.join(PROJECTS_DIR, projectId);
   const brief = JSON.parse(await fs.readFile(path.join(projectRoot, "working", "client-brief.json"), "utf8"));
   const publicRecord = JSON.parse(await fs.readFile(path.join(projectRoot, "working", "public-intake-record.json"), "utf8"));
   const eligibility = evaluatePublicPreliminary({ record: publicRecord, brief, projectRoot });
   if (!eligibility.eligible) {
     parent.status = "Blocked";
-    let clarificationStatus = "disabled";
-    if (emailDelivery?.customerClarificationEnabled) {
+    let clarificationStatus = allowClarification ? "disabled" : "not resent by retry";
+    if (allowClarification && emailDelivery?.customerClarificationEnabled) {
       try {
         const queued = emailDelivery.queueClarification(projectId, eligibility.missing);
         clarificationStatus = queued.outcome;
@@ -634,7 +634,9 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
         clarificationStatus = error.code || "held";
       }
     }
-    parent.blockerReason = `Assessment paused; missing scope information. Customer clarification: ${clarificationStatus}. No assessment report was sent.`;
+    parent.blockerReason = allowClarification
+      ? `Assessment paused; missing scope information. Customer clarification: ${clarificationStatus}. No assessment report was sent.`
+      : `Assessment paused; required customer information is still missing. This retry did not send another clarification. Wait for the customer's reply, then retry. No assessment report was sent.`;
     await updateTask(sheets, parent);
     workerLog(`Intake needs customer clarification; project ${projectId}; missing items ${eligibility.missing.length}; message ${clarificationStatus}.`);
     return false;
@@ -779,14 +781,15 @@ async function processEmailIntake(sheets) {
     const intake = registry.intakes.find((row) => row.stagingProjectId === update.projectId);
     if (!intake?.taskId) continue;
     const dashboardTask = (await readTasks(sheets)).find((row) => row.projectId === update.projectId);
-    // Never relaunch an already finished or review-blocked AI run after a
-    // container restart. A human can explicitly create a new retry task.
-    if (!dashboardTask || ["Completed", "Blocked"].includes(dashboardTask.status) &&
+    // Completed workflows stay closed. A blocked workflow resumes only for a
+    // newly recorded customer reply, as confirmed by the reply marker below.
+    if (!dashboardTask || dashboardTask.status === "Completed" &&
       dashboardTask.executionMode === "email-intake-eight-agent") continue;
     const processedPath = path.join(GMAIL_STATE_DIR, "processed-projects.json");
     let processed = {};
     try { processed = JSON.parse(await fs.readFile(processedPath, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
     const replyMarker = intake.followupMessageId ? `reply:${intake.followupMessageId}` : null;
+    if (dashboardTask.status === "Blocked" && dashboardTask.executionMode === "email-intake-eight-agent" && !replyMarker) continue;
     if (processed[update.projectId] && (!replyMarker || String(processed[update.projectId]).startsWith(replyMarker))) continue;
 
     try {
@@ -826,7 +829,7 @@ async function processEmailWorkflowRetries(sheets) {
       const intake = registry.intakes.find(item => item.stagingProjectId === retry.projectId && item.taskId === parent.taskId);
       if (!intake) throw new Error("The staged customer inquiry could not be matched to its blocked task.");
       workerLog(`Explicit email workflow retry started; project ${retry.projectId}; task ${retry.taskId}.`);
-      await runEligibleEmailProject(sheets, settings, retry, retry.projectId, paths);
+      await runEligibleEmailProject(sheets, settings, retry, retry.projectId, paths, { allowClarification: false });
     } catch (error) {
       retry.status = "Blocked";
       retry.blockerReason = sanitizeDiagnostic(error.message || "Email workflow retry failed.");
