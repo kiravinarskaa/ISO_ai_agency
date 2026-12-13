@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { validateManifest, composeCustomerClarification } from "./reporting.mjs";
 
 const ROLES = ["client-manager", "isms-readiness-planner", "requirements-evidence-specialist", "technical-controls-analyst", "security-awareness-specialist", "corrective-action-specialist", "readiness-metrics-analyst", "project-manager"];
-const KINDS = ["customer-receipt", "boss-intake", "customer-report", "customer-clarification"];
+const KINDS = ["customer-receipt", "boss-intake", "customer-report", "customer-clarification", "council-blocker"];
 const SEND_SCOPES = ["https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.modify", "https://mail.google.com/"];
 const digest = value => crypto.createHash("sha256").update(value).digest("hex");
 function fail(code) { throw Object.assign(new Error(code), { code }); }
@@ -227,6 +227,26 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFoll
       prepareValidatedReport(ctx.projectRoot, projectId, relative);
       enqueue(projectId, "customer-report", relative);
     },
+    queueCouncilBlocker(projectId, { runId, issue, suggestedFix } = {}) {
+      if (!config.enabled) return { outcome: "disabled" };
+      if (typeof runId !== "string" || !/^[A-Za-z0-9._:-]{1,120}$/.test(runId)) fail("EMAIL_COUNCIL_NOTICE_INVALID");
+      const clean = value => typeof value === "string"
+        ? value.replace(/[\\u0000-\\u001f\\u007f]/g, " ").replace(/\\s+/g, " ").trim().slice(0, 1200)
+        : "";
+      const safeIssue = clean(issue), safeFix = clean(suggestedFix);
+      if (!safeIssue || !safeFix) fail("EMAIL_COUNCIL_NOTICE_INVALID");
+      const ctx = sourceFor(projectsRoot, projectId);
+      const key = "council-blocker-" + digest(runId);
+      const file = eventPath(ctx, projectId, key);
+      if (fs.existsSync(file)) return { outcome: "already_queued", runId };
+      const event = { schemaVersion: 1, projectId, kind: "council-blocker", runId,
+        issue: safeIssue, suggestedFix: safeFix, sourceMessageId: ctx.messageId,
+        routingHash: routing(ctx), status: "pending", attempts: 0,
+        createdAt: new Date(clock()).toISOString() };
+      const fd = fs.openSync(file, "wx", 0o600);
+      try { fs.writeFileSync(fd, JSON.stringify(event)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      return { outcome: "queued", runId };
+    },
     queueClarification(projectId, missingInformation) {
       if (!config.enabled || config.customerClarificationEnabled !== true) return { outcome: "disabled" };
       const ctx = sourceFor(projectsRoot, projectId);
@@ -292,7 +312,7 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFoll
     async flush({ projectId = null, kinds = null } = {}) {
       if (!config.enabled) return [];
       const results = [];
-      const priority = { "customer-receipt": 0, "boss-intake": 1, "customer-clarification": 2, "customer-report": 3 };
+      const priority = { "customer-receipt": 0, "boss-intake": 1, "council-blocker": 1, "customer-clarification": 2, "customer-report": 3 };
       const allowedKinds = Array.isArray(kinds) ? new Set(kinds) : null;
       const queued = fs.readdirSync(root).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => {
         const file = safeFile(root, name); return { file, event: readJson(file) };
@@ -310,7 +330,7 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFoll
           if (!["pending", "rejected"].includes(fresh.status) || fresh.attempts !== event.attempts) continue;
           const ctx = sourceFor(projectsRoot, event.projectId);
           if (ctx.messageId !== event.sourceMessageId || routing(ctx) !== event.routingHash) fail("EMAIL_RECIPIENT_CHANGED");
-          if (event.kind !== "boss-intake" && (ctx.source.senderAuthenticationVerified !== true ||
+          if (!["boss-intake", "council-blocker"].includes(event.kind) && (ctx.source.senderAuthenticationVerified !== true ||
               ctx.source.deterministicClassification?.category === "suspicious_or_requires_review")) fail("EMAIL_CUSTOMER_REQUIRES_REVIEW");
           if (event.kind !== "boss-intake" && !/^<[^<>\s\r\n]{1,250}>$/.test(ctx.source.rfcMessageId || "")) fail("EMAIL_REFERENCE_INVALID");
           transport ||= await transportFactory(config);
@@ -324,6 +344,10 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFoll
             message = composeDelivery({ from, to: config.boss, subject: `New customer request: ${ctx.source.subject}`,
               text: `Client Manager received a new customer request.\n\nFrom: ${ctx.source.sender || ctx.recipient}\nSender address: ${ctx.recipient}\nReceived: ${ctx.source.receivedAt || "Not recorded"}\nSubject: ${ctx.source.subject}\nSender authentication: ${ctx.source.senderAuthenticationVerified === true ? "passed" : "not verified; review required"}\n\nCustomer request (untrusted client content):\n${ctx.source.bodyText || "No plain text available; see attached original."}\n\nAttachments:\n${attachments}\n\nThe attached original-request.eml preserves the full original message and its attachments, including content omitted by intake text limits. Client content has not been independently verified.`,
               attachment: { name: "original-request.eml", type: "application/octet-stream", data: original } });
+          } else if (event.kind === "council-blocker") {
+            message = composeDelivery({ from, to: config.boss,
+              subject: `Council review needs attention: ${ctx.source.subject}`,
+              text: `The Council could not approve the customer-facing readiness report for project ${event.projectId}.\n\nIssue: ${event.issue}\n\nPlanned AI fix: ${event.suggestedFix}\n\nThe report has not been sent to the customer. The workflow will resume after the agent revision passes validation.` });
           } else if (event.kind === "customer-clarification") {
             const clarification = composeCustomerClarification({ projectId: event.projectId,
               subject: ctx.source.subject, missingInformation: event.missingInformation });
