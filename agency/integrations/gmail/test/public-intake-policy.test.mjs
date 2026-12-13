@@ -12,13 +12,17 @@ import {
   withPublicIntakeSlot,
 } from "../public-intake-policy.mjs";
 
-test("preliminary lane admits grounded sufficient client facts and rejects insufficient intake", (t) => {
+test("scope-complete email requests supporting evidence once, then proceeds after any customer reply", (t) => {
   const f = fixture(t);
   fs.mkdirSync(path.join(f.root, "client-input"), { recursive: true });
-  const source = path.join(f.root, "client-input", "gmail-intake.json");
-  fs.writeFileSync(source, "Only synthetic client supplied facts.");
+  fs.writeFileSync(path.join(f.root, "client-input", "gmail-intake.json"), "Client email facts.");
   const brief = { project_id: "INTAKE-test", client_objective: "Readiness review", scope: "One office and named business systems", systems: ["mail"], locations: ["Tashkent"], known_facts: [{ fact: "Client reports 20 staff", source: "client-input/gmail-intake.json" }], sources: ["client-input/gmail-intake.json"], intake_classification: { category: "new_client_request" } };
   const record = { schemaVersion: 1, intakeLane: "public-inquiry", preparationStatus: "preliminary_preparation_ready_pending_identity_verification", senderIdentityVerified: false, organizationIdentityVerified: false, clientClaimsVerified: false, missingInformation: [] };
+  const initial = evaluatePublicPreliminary({ record, brief, projectRoot: f.root });
+  assert.deepEqual(initial, { eligible: false, missing: ["supporting security documentation or evidence"] });
+  const replyDir = path.join(f.root, "client-input", "customer-replies");
+  fs.mkdirSync(replyDir);
+  fs.writeFileSync(path.join(replyDir, "a".repeat(64) + ".json"), JSON.stringify({ text: "Available evidence details or confirmation that none is available." }));
   assert.deepEqual(evaluatePublicPreliminary({ record, brief, projectRoot: f.root }), { eligible: true, missing: [] });
   assert.equal(evaluatePublicPreliminary({ record, brief: {}, projectRoot: f.root }).eligible, false);
   assert.equal(evaluatePublicPreliminary({ record, brief: { ...brief, known_facts: [{ fact: "self citation", source: "working/client-brief.json" }], sources: ["working/client-brief.json"] }, projectRoot: f.root }).eligible, false);
