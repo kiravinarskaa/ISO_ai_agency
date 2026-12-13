@@ -78,7 +78,7 @@ export function managementOutputTemplate() {
 export const MANAGEMENT_INSTRUCTION = [
   "Use exactly these customer-facing level-two headings: " + MANAGEMENT_SECTIONS.join("; ") + ".",
   "Write for the customer, not the agency's internal team. Lead with a direct readiness conclusion and explain the basis.",
-  "Distinguish client-reported statements from evidence actually reviewed. Use only supplied files and cite source filenames.",
+  "Distinguish client-reported statements from evidence actually reviewed. Use only supplied files and identify evidence in customer-readable terms, never by internal working filename or path.",
   "Identify the most important readiness gaps and explain their business impact. Give a short, ordered, actionable recommendation list and practical next steps.",
   "If a recommendation depends on missing evidence, state exactly what evidence would resolve the uncertainty. State limitations plainly.",
   "Never invent facts, controls, evidence, scores, owners, or dates. Owners and targets are proposals.",
