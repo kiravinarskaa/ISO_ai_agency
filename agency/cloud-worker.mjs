@@ -831,7 +831,7 @@ async function processEmailWorkflowRetries(sheets) {
       const intake = registry.intakes.find(item => item.stagingProjectId === retry.projectId && item.taskId);
       if (!intake) throw new Error("No staged customer inquiry was found for this project.");
       workerLog(`Explicit email workflow retry started; project ${retry.projectId}; task ${retry.taskId}.`);
-      await runEligibleEmailProject(sheets, settings, retry, retry.projectId, paths, { allowClarification: false });
+      await runEligibleEmailProject(sheets, settings, retry, retry.projectId, paths, { allowClarification: true });
     } catch (error) {
       retry.status = "Blocked";
       retry.blockerReason = sanitizeDiagnostic(error.message || "Email workflow retry failed.");
