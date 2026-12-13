@@ -35,7 +35,7 @@ test("stored and live scope gaps are reported once", (t) => {
   const record = { schemaVersion: 1, intakeLane: "public-inquiry", preparationStatus: "onboarding_incomplete", senderIdentityVerified: false, organizationIdentityVerified: false, clientClaimsVerified: false, missingInformation: ["proposed scope"] };
   const brief = { project_id: "INTAKE-test", client_objective: "Readiness review", systems: ["mail"], locations: ["Tashkent"], known_facts: [{ fact: "Client reports 20 staff", source: "client-input/gmail-intake.json" }], sources: ["client-input/gmail-intake.json"], intake_classification: { category: "new_client_request" } };
 
-  assert.deepEqual(evaluatePublicPreliminary({ record, brief, projectRoot: f.root }), { eligible: false, missing: ["proposed scope"] });
+  assert.deepEqual(evaluatePublicPreliminary({ record, brief, projectRoot: f.root }), { eligible: false, missing: ["proposed scope", "supporting security documentation or evidence"] });
 });
 
 test("security classification overrides sufficient preliminary data until an external authorized review is recorded", (t) => {
@@ -43,6 +43,7 @@ test("security classification overrides sufficient preliminary data until an ext
   fs.mkdirSync(path.join(f.root, "client-input"), { recursive: true });
   fs.writeFileSync(path.join(f.root, "client-input", "gmail-intake.json"), "Synthetic source.");
   const record = { schemaVersion: 1, intakeLane: "public-inquiry", preparationStatus: "preliminary_preparation_ready_pending_identity_verification", senderIdentityVerified: false, organizationIdentityVerified: false, clientClaimsVerified: false, missingInformation: [] };
+  fs.writeFileSync(path.join(f.root, "client-input", "security-policy.pdf"), "Synthetic policy evidence.");
   const brief = { project_id: "INTAKE-test", client_objective: "Readiness review", scope: "One office", systems: ["mail"], locations: ["Tashkent"], known_facts: [{ fact: "Claim", source: "client-input/gmail-intake.json" }], sources: ["client-input/gmail-intake.json"], intake_classification: { category: "suspicious_or_requires_review" } };
   const denied = evaluatePublicPreliminary({ record, brief, projectRoot: f.root });
   assert.equal(denied.eligible, false);
