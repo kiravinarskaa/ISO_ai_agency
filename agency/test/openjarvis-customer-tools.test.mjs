@@ -36,9 +36,9 @@ test("inquiry view bounds untrusted content and excludes sender address", () => 
 test("clarification permits only latest verified plain-text inquiry and approved fields", () => {
   assert.equal(validateCustomerClarification({
     projectId: latest.projectId, latestProjectId: latest.projectId, source,
-    missingInformation: ["objective", "proposed scope", "systems in scope", "operating locations"], clarificationEnabled: true,
+    missingInformation: ["objective", "proposed scope", "operating locations", "source-backed client information"], clarificationEnabled: true,
   }), true);
-  assert.deepEqual(CLARIFICATION_FIELDS, ["objective", "proposed scope", "systems in scope", "operating locations", "source-backed client information"]);
+  assert.deepEqual(CLARIFICATION_FIELDS, ["objective", "proposed scope", "operating locations", "source-backed client information"]);
   assert.equal(CLARIFICATION_FIELDS.length, 5);
 });
 
