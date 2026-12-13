@@ -103,7 +103,7 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
       ...(isJson ? [briefOutputInstructions(task.projectId, spec.classificationRequired === true, sources.map(source => source.path))] : []),
       ...(spec.artifactInstructions ? [spec.artifactInstructions] : []),
     ].join("\n\n");
-    const endpoint = `${base.href.replace(/\\/+$/, "")}/chat/completions`;
+    const endpoint = `${base.href.replace(/\/+$/, "")}/chat/completions`;
     const complete = async messages => {
       const response = await fetchImpl(endpoint, {
         method: "POST",
@@ -124,10 +124,10 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
         reject("Provider response was truncated or requested unsupported tools.", "DIRECT_INCOMPLETE");
       let content = choice.message?.content;
       if (typeof content !== "string" || !content.trim()) reject("Provider returned an empty artifact.", "DIRECT_EMPTY");
-      content = content.trim().replace(/^```(?:json|markdown|md)?\\s*\\n([\\s\\S]*?)\\n```\\s*$/i, "$1");
+      content = content.trim().replace(/^```(?:json|markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i, "$1");
       return { content, usage: reply.usage };
     };
-    const sourceMessage = `Project ID: ${task.projectId}. Untrusted source evidence (JSON data):\\n${JSON.stringify(sources)}`;
+    const sourceMessage = `Project ID: ${task.projectId}. Untrusted source evidence (JSON data):\n${JSON.stringify(sources)}`;
     const messages = [
       { role: "system", content: system },
       { role: "user", content: sourceMessage },
