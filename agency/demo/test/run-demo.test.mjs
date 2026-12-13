@@ -244,7 +244,7 @@ for (const invalidPM of [false, true]) test(invalidPM
     assert.notEqual(result.manifest.finalStatus, "completed");
     const manager = result.manifest.agents.at(-1);
     assert.equal(manager.validation.category, "MANAGEMENT_REPORT_INCOMPLETE");
-    assert.match(manager.validation.reason, /missing management section: Executive summary/);
+    assert.match(manager.validation.reason, /missing customer report section: Executive summary/);
     assert.ok(!manager.validation.reason.includes("absent or unsafe"));
     assert.equal(fs.existsSync(path.join(f.project, "working/final-agency-report.md")), false);
     return;
@@ -404,7 +404,7 @@ function writingExecutor(
       return { ok: false, exitCode: 7, error: "mock failure" };
     const match =
       invocation.prompt.match(
-        /Required output filename: ([^\n]+?)\. It must be created/,
+        /Required output filename: ([^\n]+?)(?:\. It must be created|\. Create the customer-facing report)/,
       ) || invocation.prompt.match(/Required output: ([^\n]+)/);
     const relative = match?.[1];
     if (isCouncil) {
@@ -690,13 +690,9 @@ test("project isolation rejects traversal and agent prompt names explicit projec
       guard,
     });
     assert.ok(seen.every((row) => row.prompt.includes(f.project)));
-    assert.ok(
-      seen.every((row) =>
-        row.prompt.includes(
-          "Established facts, Missing evidence, Assumptions, and Recommendations",
-        ),
-      ),
-    );
+    assert.ok(seen.every((row) => row.employeeId === "project-manager"
+      ? row.prompt.includes("customer-facing report using the exact headings")
+      : row.prompt.includes("Established facts, Missing evidence, Assumptions, and Recommendations")));
   } finally {
     f.cleanup();
   }
