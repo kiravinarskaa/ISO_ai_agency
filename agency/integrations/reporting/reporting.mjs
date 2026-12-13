@@ -657,7 +657,7 @@ export function composeCustomerClarification({ projectId, subject, missingInform
   const questionText = {
     "client objective": "What would you like the review to help you achieve, and do you have a target date?",
     "objective": "What would you like the review to help you achieve, and do you have a target date?",
-    "proposed scope": "Which applications, services, teams, business activities and key IT systems should the review cover? A short, high-level list is enough.",
+    "proposed scope": "Which services, teams, business activities and key IT systems should the review cover? A short, high-level list is enough.",
     "bounded scope": "Which services, teams and business activities should the review cover?",
     "systems in scope": "Which services, teams, business activities and key IT systems should the review cover? A short, high-level list is enough.",
     "systems": "Which applications, IT services and devices should we include? A short list is enough to get started.",
