@@ -417,16 +417,7 @@ function writingExecutor(
       let content = invalidAt === employeeId ? "# incomplete\n" : VALID_MD;
       if (employeeId === "project-manager") {
         content += "\n" + ['Executive summary','Readiness conclusion','Scope and evidence reviewed','Key gaps and business impact','Prioritized recommendations','Suggested next steps','Limitations and assumptions'].map(title => '## '+title+'\nTest source-supported customer summary.').join('\n') + '\nThe client is not yet ready for certification based on the supplied evidence; target timeline is June 2027.\n1. Establish and approve the ISMS scope and risk assessment.\n### Gap 1 Formal ISMS not established\nEvidence and confidence: Client-reported fact in the intake.\nGap: No formal ISMS is in place.\nBusiness impact: Security risks may not be consistently managed.\nRecommended action: Establish the ISMS.\nPriority: High.\nSuggested owner: Management proposal.\nSuggested target: Before June 2027.\n';
-        const raw = invocation.prompt.match(
-          /Prior observed outcomes: (\[[^\n]+\])/,
-        );
-        const rows = raw ? JSON.parse(raw[1]) : [];
-        content +=
-          "\n## Execution status\n" +
-          rows
-            .map((row) => `| ${row.employeeId} | ${row.status} |`)
-            .join("\n") +
-          "\n";
+
       }
       fs.writeFileSync(dest, content);
     }
