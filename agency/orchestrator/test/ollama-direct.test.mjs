@@ -87,10 +87,10 @@ test("repairs an incomplete Project Manager report once using host validation fe
     "Suggested next steps",
     "Limitations and assumptions",
   ];
-  const validReport = "# Readiness assessment\\n\\n" + required.map(heading => `## ${heading}\\nCustomer-facing, evidence-grounded content for this section.`).join("\\n\\n");
+  const validReport = "# Readiness assessment\n\n" + required.map(heading => `## ${heading}\nCustomer-facing, evidence-grounded content for this section.`).join("\n\n");
   f.invocation.directTask.output = output;
   f.invocation.directTask.repairValidationFailures = true;
-  f.invocation.directTask.artifactInstructions = required.map(heading => `## ${heading}`).join("\\n");
+  f.invocation.directTask.artifactInstructions = required.map(heading => `## ${heading}`).join("\n");
   f.invocation.directTask.validationIssues = validation => validation.errors || [];
   f.invocation.directTask.validateCandidate = file => {
     const content = fs.readFileSync(file, "utf8");
@@ -103,7 +103,7 @@ test("repairs an incomplete Project Manager report once using host validation fe
   const result = await f.execute(async (_url, options) => {
     calls++;
     const body = JSON.parse(options.body);
-    if (calls === 1) return reply("# Too short\\nNo required sections.");
+    if (calls === 1) return reply("# Too short\nNo required sections.");
     assert.equal(calls, 2);
     assert.match(body.messages.at(-1).content, /missing customer report section: Executive summary/);
     assert.match(body.messages.at(-1).content, /Draft to repair/);
