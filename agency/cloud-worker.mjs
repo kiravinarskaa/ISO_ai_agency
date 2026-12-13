@@ -542,36 +542,6 @@ async function processJob(sheets, job) {
       try { feedbackSaved = await saveWorkflowStopFeedback(sheets, job, projectId, result.manifestPath, result.manifest); }
       catch { workerLog("Internal workflow feedback could not be saved to Run Outputs; the blocked task still contains the suggested fix."); }
       await blockQueuedStages(sheets, stages, message);
-      const councilReview = result.manifest.councilReview;
-      const councilTask = stages.get("council");
-      const manager = result.manifest.agents.find(agent => agent.employeeId === "project-manager");
-      const managerCode = manager?.validation?.category || manager?.failure || "PROJECT_MANAGER_REPORT_INVALID";
-      if (councilTask?.status === "Blocked") {
-        await appendCouncilActivity(sheets, stages, {
-          employeeId: "council", projectId, phase: "council-review",
-          status: "blocked", reasonCode: managerCode,
-          inputReportSha256: manager?.outputHash || "",
-        });
-      }
-      if (emailDelivery?.enabled && (councilReview?.status === "failed" || councilTask?.status === "Blocked")) {
-        const issue = councilReview?.status === "failed"
-          ? councilReview.projectManagerRevision?.status === "failed"
-            ? "Council completed its review, but the Project Manager's revised report did not pass validation."
-            : `Council could not produce a valid report review (${councilReview.failureCode || "COUNCIL_REVIEW_FAILED"}).`
-          : `Council is blocked because the Project Manager report did not pass validation (${managerCode}): ${manager?.validation?.reason || manager?.failure || "required customer-facing report sections are missing"}.`;
-        const suggestedFix = councilReview?.status === "failed"
-          ? councilReview.projectManagerRevision?.status === "failed"
-            ? "The Project Manager agent should apply the saved Council checklist and pass host validation. Customer delivery remains held until the revised report is valid."
-            : "The Council agent should regenerate its review from validated specialist outputs and the Project Manager draft; then the Project Manager agent should apply the checklist and pass report validation."
-          : "The Project Manager agent has made bounded repairs using host validation feedback. On retry, it should add the missing evidence limitations and assumptions, summarize source-supported gaps (or explicitly say none are evidenced), and provide prioritized recommendations. Council will review after the report passes validation; no customer report has been sent.";
-        try {
-          emailDelivery.queueCouncilBlocker(projectId, { runId: result.manifest.runId || parent.taskId, issue, suggestedFix });
-          await emailDelivery.flush({ projectId, kinds: ["council-blocker"] });
-          await recordEmailDelivery(sheets, projectId);
-        } catch (error) {
-          workerLog(`Boss Council alert could not be sent; ${error.code || "EMAIL_COUNCIL_NOTICE_FAILED"}.`);
-        }
-      }
       job.status = "Blocked";
       job.blockerReason = message;
       job.resultLink = feedbackSaved ? "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(spreadsheetId()) + "/edit" : "";
@@ -732,6 +702,36 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
       try { feedbackSaved = await saveWorkflowStopFeedback(sheets, parent, projectId, result.manifestPath, result.manifest); }
       catch { workerLog("Internal workflow feedback could not be saved to Run Outputs; the blocked task still contains the suggested fix."); }
       await blockQueuedStages(sheets, stages, message);
+      const councilReview = result.manifest.councilReview;
+      const councilTask = stages.get("council");
+      const manager = result.manifest.agents.find(agent => agent.employeeId === "project-manager");
+      const managerCode = manager?.validation?.category || manager?.failure || "PROJECT_MANAGER_REPORT_INVALID";
+      if (councilTask?.status === "Blocked") {
+        await appendCouncilActivity(sheets, stages, {
+          employeeId: "council", projectId, phase: "council-review",
+          status: "blocked", reasonCode: managerCode,
+          inputReportSha256: manager?.outputHash || "",
+        });
+      }
+      if (emailDelivery?.enabled && (councilReview?.status === "failed" || councilTask?.status === "Blocked")) {
+        const issue = councilReview?.status === "failed"
+          ? councilReview.projectManagerRevision?.status === "failed"
+            ? "Council completed its review, but the Project Manager's revised report did not pass validation."
+            : `Council could not produce a valid report review (${councilReview.failureCode || "COUNCIL_REVIEW_FAILED"}).`
+          : `Council is blocked because the Project Manager report did not pass validation (${managerCode}): ${manager?.validation?.reason || manager?.failure || "required customer-facing report sections are missing"}.`;
+        const suggestedFix = councilReview?.status === "failed"
+          ? councilReview.projectManagerRevision?.status === "failed"
+            ? "The Project Manager agent should apply the saved Council checklist and pass host validation. Customer delivery remains held until the revised report is valid."
+            : "The Council agent should regenerate its review from validated specialist outputs and the Project Manager draft; then the Project Manager agent should apply the checklist and pass report validation."
+          : "The Project Manager agent has made two bounded repair attempts using host validation feedback. On retry, it should add the missing evidence limitations and assumptions, summarize source-supported gaps (or explicitly say none are evidenced), and provide prioritized recommendations. Council will review after the report passes validation; no customer report has been sent.";
+        try {
+          emailDelivery.queueCouncilBlocker(projectId, { runId: result.manifest.runId || parent.taskId, issue, suggestedFix });
+          await emailDelivery.flush({ projectId, kinds: ["council-blocker"] });
+          await recordEmailDelivery(sheets, projectId);
+        } catch (error) {
+          workerLog(`Boss Council alert could not be sent; ${error.code || "EMAIL_COUNCIL_NOTICE_FAILED"}.`);
+        }
+      }
       parent.status = "Blocked";
       parent.blockerReason = message;
       parent.resultLink = feedbackSaved ? "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(spreadsheetId()) + "/edit" : "";
