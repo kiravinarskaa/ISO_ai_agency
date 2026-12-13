@@ -19,9 +19,10 @@ export function validateManagementReport(text) {
   const lower = text.toLowerCase();
   if (!["not ready", "not yet ready", "partially ready", "ready for certification", "readiness cannot yet be determined"].some(value => lower.includes(value)))
     errors.push("state a plain-language readiness conclusion");
-  if (!["june 2027", "not provided", "not specified", "not confirmed", "unknown", "unverified"].some(value => lower.includes(value)))
-    errors.push("state the evidence or timeline limitation");
-  if (["## execution status", "## employee contributions", "## metrics and limitations", "employeeid", "council review", "workflow status manifest"].some(value => lower.includes(value)))
+  const limitationIndex = lines.indexOf("## Limitations and assumptions");
+  if (limitationIndex < 0 || !lines.slice(limitationIndex + 1).some(line => line.trim()))
+    errors.push("state evidence limitations and assumptions");
+  if (["## execution status", "## employee contributions", "## metrics and limitations", "employeeid", "council review", "workflow status manifest", "client-manager", "isms-readiness-planner", "requirements-evidence-specialist", "technical-controls-analyst", "security-awareness-specialist", "corrective-action-specialist", "readiness-metrics-analyst", "project-manager"].some(value => lower.includes(value)))
     errors.push("remove internal workflow performance details from the customer report");
 
   const findings = [];
