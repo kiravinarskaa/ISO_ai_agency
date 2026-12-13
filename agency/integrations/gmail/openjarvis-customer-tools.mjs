@@ -1,6 +1,5 @@
 export const CLARIFICATION_FIELDS = Object.freeze([
-  "objective", "proposed scope", "systems in scope", "operating locations",
-  "source-backed client information",
+  "objective", "proposed scope", "operating locations", "source-backed client information",
 ]);
 
 const isProjectId = value => /^INTAKE-[a-f0-9]{24}$/.test(String(value || ""));
