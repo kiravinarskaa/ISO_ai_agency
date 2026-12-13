@@ -303,7 +303,7 @@ export function runGuard(
   employeeRoot,
   entry,
   projectRoot,
-  { dryRun },
+  { dryRun, trigger = "scheduled", taskId = null },
   spawn = spawnSync,
 ) {
   // The guard is employee-owned deterministic policy code, not an AI model call.
@@ -318,13 +318,17 @@ export function runGuard(
   ];
   if (entry.employeeId !== "client-manager")
     args.push("--project-root", projectRoot);
-  if (entry.employeeId === "client-manager")
-    args.push(
-      "--trigger",
-      "manual",
-      "--task-id",
-      "00000000-0000-4000-8000-000000000001",
-    );
+  const effectiveTrigger = trigger !== "scheduled"
+    ? trigger
+    : entry.employeeId === "client-manager" ? "manual" : "scheduled";
+  const effectiveTaskId = trigger !== "scheduled"
+    ? taskId
+    : entry.employeeId === "client-manager" ? "00000000-0000-4000-8000-000000000001" : null;
+  if (effectiveTrigger !== "scheduled") {
+    if (!effectiveTaskId)
+      return { ok: false, reason: effectiveTrigger + " guard requires a stable task ID." };
+    args.push("--trigger", effectiveTrigger, "--task-id", effectiveTaskId);
+  }
   const env = {
     ...process.env,
     CLIENT_MANAGER_PROJECT_ID: path.basename(projectRoot),
@@ -671,6 +675,8 @@ export async function runDemo({
   executor = null,
   preflight = null,
   guard = runGuard,
+  trigger = "scheduled",
+  taskId = null,
   onProgress = () => {},
 } = {}) {
   // Require a project selection before loading configuration or touching run state.
@@ -807,6 +813,8 @@ export async function runDemo({
         });
       const guardResult = await guard(employeeRoot, entry, projectRoot, {
         dryRun,
+        trigger,
+        taskId,
       });
       if (!guardResult.ok) throw new Error(guardResult.reason);
       if (dryRun) {
@@ -937,6 +945,8 @@ export async function runDemo({
         throw new Error("Output path is outside the selected project.");
       const guardResult = await guard(employeeRoot, entry, projectRoot, {
         dryRun,
+        trigger,
+        taskId,
       });
       record.guardReview = guardResult;
       const required = entry.optionalInputs
