@@ -983,35 +983,7 @@ export async function runDemo({
         entry.inputs,
         Boolean(entry.optionalInputs),
       ).fingerprint;
-      let workflow = null;
-      if (entry.employeeId === "project-manager") {
-        // The final report also depends on observed statuses from all earlier employees.
-        workflow = ROSTER.slice(0, -1)
-          .map((row) => statuses.get(row.employeeId))
-          .filter(Boolean)
-          .map((row) => ({
-            employeeId: row.employeeId,
-            routine: row.routine,
-            status: row.status,
-            validation: row.validation,
-            blocker: row.blocker || row.failure || null,
-          }));
-        // Include status changes in the fingerprint so a prior report cannot go stale silently.
-        record.dependencyFingerprint = crypto
-          .createHash("sha256")
-          .update(
-            `${record.dependencyFingerprint}\0${JSON.stringify(workflow)}`,
-          )
-          .digest("hex");
-        record.inputFiles.push({
-          path: `logs/demo-runs/${runId}/manifest.json`,
-          exists: true,
-          hash: crypto
-            .createHash("sha256")
-            .update(JSON.stringify(workflow))
-            .digest("hex"),
-        });
-      }
+      // Customer report reuse depends on its evidence inputs, never on internal worker statuses.
       // Reuse only when the previous output still validates against this dependency fingerprint.
       const reusable = previousReusable(
         projectRoot,
