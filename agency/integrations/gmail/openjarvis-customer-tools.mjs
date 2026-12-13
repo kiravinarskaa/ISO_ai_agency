@@ -19,7 +19,7 @@ export function latestCustomerInquiry(tasks = []) {
 export function customerInquiryView(task, source, { clarificationEnabled = false, followup = null } = {}) {
   if (!task || !source || !isProjectId(task.projectId) ||
       !isGmailId(source.messageId) || !isGmailId(source.threadId) ||
-      !/^<[^<>\\s\\r\\n]{1,250}>$/.test(String(source.rfcMessageId || ""))) {
+      !/^<[^<>\s\r\n]{1,250}>$/.test(String(source.rfcMessageId || ""))) {
     throw Object.assign(new Error("Customer inquiry source is unavailable or invalid."), { code: "INQUIRY_SOURCE_INVALID" });
   }
   const attachments = Array.isArray(source.attachments) ? source.attachments.slice(0, 5).map(item => ({
