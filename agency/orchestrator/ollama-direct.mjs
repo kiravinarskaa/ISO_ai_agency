@@ -153,7 +153,7 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
         completion = await complete([
           ...messages,
           { role: "assistant", content: text },
-          { role: "user", content: `The complete draft failed these host validation checks: ${issues.join("; ")}. Rewrite the full artifact to satisfy every check. Preserve source-supported facts and limitations. Return only the corrected complete artifact.\\n\\nDraft to repair:\\n${text.slice(0, 80_000)}` },
+          { role: "user", content: `The complete draft failed these host validation checks: ${issues.join("; ")}. Rewrite the full artifact to satisfy every check. Preserve source-supported facts and limitations. Return only the corrected complete artifact.\n\nDraft to repair:\n${text.slice(0, 80_000)}` },
         ]);
         text = completion.content;
         if (typeof spec.completeCandidate === "function") text = spec.completeCandidate(text);
