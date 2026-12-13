@@ -1144,7 +1144,7 @@ export async function runDemo({
     manifest.councilReview = review;
     writeJson(manifestPath, manifest);
     try {
-      await onProgress({ status: "started", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId });
+      await onProgress({ status: "started", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, phase: "council-review", inputReportSha256: review.reviewedReportHash });
       const councilInputState = inputState(projectRoot, ROSTER.map(row => row.output), false);
       if (!councilInputState.valid) throw Object.assign(new Error("Council source artifacts are incomplete."), { code: "COUNCIL_INPUTS_INVALID" });
       review.inputFiles = councilInputState.items;
@@ -1183,7 +1183,7 @@ export async function runDemo({
       review.outputHash = hashFile(councilPath);
       review.finishedAt = new Date().toISOString();
       review.status = "reviewed";
-      await onProgress({ status: "completed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, valid: true });
+      await onProgress({ status: "completed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, phase: "council-review", inputReportSha256: review.reviewedReportHash, valid: true });
       writeJson(manifestPath, manifest);
 
       // Give the Council feedback and the original draft back to the Project Manager for one bounded revision.
@@ -1196,7 +1196,7 @@ export async function runDemo({
       if (!revisionState.valid) throw Object.assign(new Error("Council feedback or Project Manager source artifacts are missing."), { code: "COUNCIL_REVISION_INPUTS_INVALID" });
       review.projectManagerRevision = { status: "running", startedAt: new Date().toISOString(),
         reviewedFeedbackHash: review.outputHash, inputFiles: revisionState.items };
-      await onProgress({ status: "started", employeeId: pmEntry.employeeId, projectId, runId });
+      await onProgress({ status: "started", employeeId: pmEntry.employeeId, projectId, runId, phase: "project-manager-revision", inputReportSha256: review.reviewedReportHash });
       writeJson(manifestPath, manifest);
       const promptWorkflow = ROSTER.slice(0, -1).map(row => statuses.get(row.employeeId)).filter(Boolean).map(row => ({
         employeeId: row.employeeId, routine: row.routine, status: row.status,
@@ -1251,14 +1251,14 @@ export async function runDemo({
       review.projectManagerRevision.outputHash = pmRecord.outputHash;
       review.status = "completed";
       review.finishedAt = pmRecord.finishedAt;
-      await onProgress({ status: "completed", employeeId: pmEntry.employeeId, projectId, runId, valid: true });
+      await onProgress({ status: "completed", employeeId: pmEntry.employeeId, projectId, runId, phase: "project-manager-revision", inputReportSha256: review.reviewedReportHash, revisedReportSha256: pmRecord.outputHash, valid: true });
       writeJson(manifestPath, manifest);
     } catch (error) {
       review.status = "failed";
       review.failureCode = error.code || "COUNCIL_REVIEW_FAILED";
       review.finishedAt = new Date().toISOString();
       if (review.projectManagerRevision?.status === "running") {
-        try { await onProgress({ status: "failed", employeeId: "project-manager", projectId, runId, failure: "Project Manager revision did not pass validation (" + review.failureCode + "). Read working/council-review.md, address its checklist, and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
+        try { await onProgress({ status: "failed", employeeId: "project-manager", projectId, runId, phase: "project-manager-revision", inputReportSha256: review.reviewedReportHash, failure: "Project Manager revision did not pass validation (" + review.failureCode + "). Read working/council-review.md, address its checklist, and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
         const failedPm = statuses.get("project-manager");
         if (failedPm) {
           failedPm.status = "failed";
@@ -1273,7 +1273,7 @@ export async function runDemo({
         review.projectManagerRevision.failureCode = error.code || "PROJECT_MANAGER_REVISION_FAILED";
         review.projectManagerRevision.finishedAt = review.finishedAt;
       } else if (review.status === "failed") {
-        try { await onProgress({ status: "failed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, failure: "Council review did not produce valid feedback (" + review.failureCode + "). Check the Council stage and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
+        try { await onProgress({ status: "failed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, phase: "council-review", inputReportSha256: review.reviewedReportHash, failure: "Council review did not produce valid feedback (" + review.failureCode + "). Check the Council stage and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
       }
       writeJson(manifestPath, manifest);
     }
