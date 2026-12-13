@@ -40,6 +40,10 @@ class OpenJarvisCustomerToolsTest(unittest.TestCase):
         self.assertIn("without another question", description)
         self.assertIn("too much", description)
         self.assertIn("without another question", description)
+        self.assertIn("After a confirmed send", description)
+        self.assertIn("awaiting the customer’s reply", description)
+        self.assertIn("Council will review it", description)
+        self.assertIn("If blocked or failed, state that it was not sent", description)
 
 
 if __name__ == "__main__":
