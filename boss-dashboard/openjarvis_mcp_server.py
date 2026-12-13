@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import json,os,sys,urllib.error,urllib.parse,urllib.request
-BASE="http://127.0.0.1:3000/internal/openjarvis"
+BASE=os.environ.get("OPENJARVIS_DASHBOARD_BASE","http://127.0.0.1:3000/internal/openjarvis")
 WORKER_BASE="http://127.0.0.1:3001/internal/openjarvis"
 TOKEN=os.environ.get("OPENJARVIS_TOOL_TOKEN","").strip()
 ROLES=["client-manager","isms-readiness-planner","requirements-evidence-specialist","technical-controls-analyst","security-awareness-specialist","corrective-action-specialist","readiness-metrics-analyst","project-manager"]
@@ -51,7 +51,7 @@ def call(name,a):
   except Exception: return {"ok":False,"http_status":None,"detail":"unreachable"}
  if name=="get_project_records": return api("/project-records",{"projectId":a.get("project_id",""),"executionMode":a.get("execution_mode","manual"),"retryOfTaskId":a.get("retry_of_task_id","")})
  if name=="prepare_task":
-  b={"conversationId":a.get("conversation_id",""),"turnId":a.get("turn_id",""),"title":a.get("title",""),"description":a.get("description",""),"employeeId":a.get("employee_id",""),"priority":a.get("priority","Normal"),"deadline":a.get("deadline",""),"projectId":a.get("project_id","")}
+  b={"conversationId":a.get("conversation_id",""),"turnId":a.get("turn_id",""),"title":a.get("title",""),"description":a.get("description",""),"employeeId":a.get("employee_id",""),"priority":a.get("priority","Normal"),"deadline":a.get("deadline",""),"projectId":a.get("project_id",""),"executionMode":a.get("execution_mode","manual"),"retryOfTaskId":a.get("retry_of_task_id","")}
   return api("/task-proposals",body=b)
  if name=="get_latest_customer_inquiry":
   return worker_api("/customer-inquiries/latest")
@@ -82,7 +82,7 @@ for line in sys.stdin:
   if out is not None:sys.stdout.write(json.dumps(out,separators=(",",":"))+"\n");sys.stdout.flush()
  except Exception:pass
 import json,os,sys,urllib.error,urllib.parse,urllib.request
-BASE="http://127.0.0.1:3000/internal/openjarvis"
+BASE=os.environ.get("OPENJARVIS_DASHBOARD_BASE","http://127.0.0.1:3000/internal/openjarvis")
 WORKER_BASE="http://127.0.0.1:3001/internal/openjarvis"
 TOKEN=os.environ.get("OPENJARVIS_TOOL_TOKEN","").strip()
 ROLES=["client-manager","isms-readiness-planner","requirements-evidence-specialist","technical-controls-analyst","security-awareness-specialist","corrective-action-specialist","readiness-metrics-analyst","project-manager"]
@@ -131,9 +131,9 @@ def call(name,a):
    with urllib.request.urlopen("http://127.0.0.1:3001/health",timeout=3) as r: return {"ok":r.status==200,"http_status":r.status}
   except urllib.error.HTTPError as e: return {"ok":False,"http_status":e.code}
   except Exception: return {"ok":False,"http_status":None,"detail":"unreachable"}
- if name=="get_project_records": return api("/project-records",{"projectId":a.get("project_id","")})
+ if name=="get_project_records": return api("/project-records",{"projectId":a.get("project_id",""),"executionMode":a.get("execution_mode","manual"),"retryOfTaskId":a.get("retry_of_task_id","")})
  if name=="prepare_task":
-  b={"conversationId":a.get("conversation_id",""),"turnId":a.get("turn_id",""),"title":a.get("title",""),"description":a.get("description",""),"employeeId":a.get("employee_id",""),"priority":a.get("priority","Normal"),"deadline":a.get("deadline",""),"projectId":a.get("project_id","")}
+  b={"conversationId":a.get("conversation_id",""),"turnId":a.get("turn_id",""),"title":a.get("title",""),"description":a.get("description",""),"employeeId":a.get("employee_id",""),"priority":a.get("priority","Normal"),"deadline":a.get("deadline",""),"projectId":a.get("project_id",""),"executionMode":a.get("execution_mode","manual"),"retryOfTaskId":a.get("retry_of_task_id","")}
   return api("/task-proposals",body=b)
  if name=="get_latest_customer_inquiry":
   return worker_api("/customer-inquiries/latest")

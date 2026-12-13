@@ -17,8 +17,8 @@
   "pending": [],
   "migration": {
     "method": "local-deterministic-identity-migration-v1",
-    "migration_id": "local-iso-identity-v1-e904120185025feea9e70bdb",
-    "migrated_at": "2026-11-04T19:39:49.945Z",
+    "migration_id": "local-iso-identity-v1-77d1a362bc02df8d66283870",
+    "migrated_at": "2026-12-13T14:53:53.032Z",
     "previous_identity": {
       "slug": "chief-of-staff",
       "name": "Chief of Staff",
@@ -42,30 +42,30 @@
     },
     "verification": {
       "result": "verified",
-      "verified_at": "2026-11-04T19:39:49.945Z",
+      "verified_at": "2026-12-13T14:53:53.032Z",
       "algorithm": "SHA-256",
       "sha256": {
-        "employee.json": "cb4a0ea332aed2d86b00a23f00aba1764dac19cf291d81834d3f1194e823daa6",
-        "AGENTS.md": "1bd09e8d1e43798c7ff918f93e55da5292ec9ba1fec0d216a26983362c48afc6",
-        "CONTRACT.md": "29b57964c67cd39ba63817f91f98fa3309a9d856e6b18814af90efb16f2b626e",
-        "ROLE.md": "e77ffedeeecefe034ed6ee5c9083314b1544941bef2b1f43eb62459434439786",
-        "SCHEDULE.md": "6026e6f68e400d0a121b59ec4008ba2e272ad051b95ce49179077feab9c752f2",
-        "work-profile.json": "3434898c66faa3bcdf74f63c34fd84077795a36f6f5be92a77313ce0070c8e9f",
-        "routines/coordinate-readiness-project/SKILL.md": "4210268f0225e3aed09254bf36bacd1ad2c06da4173afd56daf56bf101e57a2f"
+        "employee.json": "1ab8703128827fff9c6b82975ba130ec81c69f891faec4548365b732d6724b5c",
+        "AGENTS.md": "316dd2d5c8e6e3ee7c56a3eab22c90c4af4af56c7e27b593d1b01e53d763c60a",
+        "CONTRACT.md": "6e156ed35072277feb968f9919756c11223aa1a70a4416773eda58494e41056b",
+        "ROLE.md": "9148fee3922f16a60139d6406bf2b01e6f42cdc47f50d8466e431580e030dcdf",
+        "SCHEDULE.md": "8266973b834118bc6f964b2b311823916f8b0ad03743edc4fe6e2114c268c619",
+        "work-profile.json": "de3ff0756cb60828db3894ea5adc2f4fcd091da834cca3fc6299c687bb391dc9",
+        "routines/coordinate-readiness-project/SKILL.md": "1e1103a3c36d56fc9e21f43fb7a69f7f673d3a993a0d4b68ebed858717993ee6"
       }
     },
-    "audit_record": "agency/demo/receipt-migrations/project-manager/local-iso-identity-v1-e904120185025feea9e70bdb/migration.json",
+    "audit_record": "agency/demo/receipt-migrations/project-manager/local-iso-identity-v1-77d1a362bc02df8d66283870/migration.json",
     "supersedes": {
-      "migration_id": "local-iso-identity-v1-7399be4a6a8fc53d7154527a",
+      "migration_id": "local-iso-identity-v1-e904120185025feea9e70bdb",
       "receipt": {
-        "path": "agency/demo/receipt-migrations/project-manager/local-iso-identity-v1-e904120185025feea9e70bdb/superseded.installed.json",
-        "sha256": "267c3600cccdd1d7dd09f74eafc8225e1276c2ee9e128cca92a693868688269e"
+        "path": "agency/demo/receipt-migrations/project-manager/local-iso-identity-v1-77d1a362bc02df8d66283870/superseded.installed.json",
+        "sha256": "656294082154492a44e266afd4f91244d43c307aff07c0a15e25d7c477f8338c"
       },
       "audit_record": {
-        "path": "agency/demo/receipt-migrations/project-manager/local-iso-identity-v1-7399be4a6a8fc53d7154527a/migration.json",
-        "sha256": "3bce146a90134ab835453ed6df7f9b0747e6e27d2e724c7c2c697af1924cc586"
+        "path": "agency/demo/receipt-migrations/project-manager/local-iso-identity-v1-e904120185025feea9e70bdb/migration.json",
+        "sha256": "d375e7894365f28f21c73008cc65a76282a4403c494156d699c56cb2e87575ce"
       }
     },
-    "audit_record_sha256": "d375e7894365f28f21c73008cc65a76282a4403c494156d699c56cb2e87575ce"
+    "audit_record_sha256": "0fec4c12deb44df20b1f05d41cb9509be2b6cb4413c2d68b958d3fb667968360"
   }
 }

@@ -308,3 +308,28 @@ test("restart recovers a completed report only for requests opted into this outb
   restarted.recoverReports(); await restarted.flush();
   assert.equal(f.sent.length, 3);
 });
+
+
+test("Council blocker notice goes only to Boss and is deduplicated per run", async t => {
+  const f = fixture(t);
+  const first = f.delivery.queueCouncilBlocker(f.projectId, {
+    runId: "2026-12-13T10-04-21Z-run-test",
+    issue: "Council review failed: required report section was missing.\nPlease repair.",
+    suggestedFix: "Project Manager will use Council feedback and rerun report validation.",
+  });
+  assert.equal(first.outcome, "queued");
+  assert.equal(f.delivery.queueCouncilBlocker(f.projectId, {
+    runId: "2026-12-13T10-04-21Z-run-test",
+    issue: "duplicate",
+    suggestedFix: "duplicate",
+  }).outcome, "already_queued");
+  await f.delivery.flush({ projectId: f.projectId, kinds: ["council-blocker"] });
+  assert.equal(f.sent.length, 1);
+  const sent = decode(f.sent[0]);
+  assert.match(sent, /To: boss@example.com/);
+  assert.doesNotMatch(sent, /To: customer@example.com/);
+  const body = bodies(f.sent[0]).map(part => part.toString("utf8")).join("\n");
+  assert.match(body, /Council review failed: required report section was missing\. Please repair\./);
+  assert.match(body, /Planned AI fix: Project Manager will use Council feedback and rerun report validation\./);
+  assert.match(body, /AI agent notice: This message was written by an AI agent\./);
+});

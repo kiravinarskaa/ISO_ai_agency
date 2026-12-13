@@ -219,8 +219,9 @@ for (const invalidPM of [false, true]) test(invalidPM
     const system = body.messages[0].content;
     const councilCall = system.includes("review-customer-report");
     const revisionCall = !councilCall && system.includes("Council feedback is an internal review");
-    const row = councilCall ? { employeeId: "council", routine: "review-customer-report" } : revisionCall ? ROSTER.at(-1) : ROSTER[seen.length];
-    if (!councilCall && !revisionCall) seen.push(row.employeeId);
+    const repairCall = body.messages.at(-1).content.includes("Draft to repair:");
+    const row = councilCall ? { employeeId: "council", routine: "review-customer-report" } : (revisionCall || repairCall) ? ROSTER.at(-1) : ROSTER[seen.length];
+    if (!councilCall && !revisionCall && !repairCall) seen.push(row.employeeId);
     assert.ok(system.includes(row.routine));
     assert.equal(body.tools, undefined);
     let content = row.employeeId === "client-manager" ? brief : row.employeeId === "project-manager" ? "# ISO/IEC 27001 readiness report\n" : VALID_MD;
@@ -233,7 +234,7 @@ for (const invalidPM of [false, true]) test(invalidPM
         assert.match(system, /Customer report requirements/);
         assert.doesNotMatch(system, /Prior observed outcomes|Execution status table|Employee contributions/);
       }
-      if (invalidPM && !revisionCall) content = VALID_MD;
+      if (invalidPM && !revisionCall) content = ["# Readiness report", "", "## Established facts", "Source-supported facts. ".repeat(35), "", "## Missing evidence", "Evidence remains unverified.", "", "## Assumptions", "None beyond client statements.", "", "## Recommendations", "Prioritize ISMS scope and risk assessment."].join("\n");
     }
     return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content } }], usage: { prompt_tokens: 100, completion_tokens: 50 } }));
   };
@@ -738,19 +739,22 @@ test("stale installation marker blocks that routine", async () => {
   }
 });
 
-test("checked-in Project Manager receipt hashes match its installed employee files", () => {
-  const employeeRoot = path.join(ROOT, "project-manager");
-  const marker = JSON.parse(
-    fs.readFileSync(path.join(employeeRoot, ".installed.json"), "utf8"),
-  );
-  for (const [relativePath, expectedHash] of Object.entries(marker.files)) {
-    assert.equal(
-      kitHash(path.join(employeeRoot, relativePath)),
-      expectedHash,
-      relativePath,
+for (const employeeId of ["client-manager", "project-manager"]) {
+  test(`checked-in ${employeeId} receipt verifies its preserved migration lineage`, () => {
+    const row = ROSTER.find(item => item.employeeId === employeeId);
+    const employeeRoot = path.join(ROOT, row.workspaceRoot);
+    const employee = JSON.parse(
+      fs.readFileSync(path.join(employeeRoot, "employee.json"), "utf8").replace(/^\uFEFF/, ""),
     );
-  }
-});
+    const result = inspectInstallation({
+      workspaceRoot: ROOT,
+      employeeRoot,
+      employee,
+      entry: row,
+    });
+    assert.equal(result.valid, true, result.reason);
+  });
+}
 
 // Test goal: correct native receipt verifies and malformed employee identity is rejected. Assertions below define the exact expected result.
 test("correct native receipt verifies and malformed employee identity is rejected", () => {

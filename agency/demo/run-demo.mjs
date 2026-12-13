@@ -264,8 +264,13 @@ function validateCouncilReview(file) {
   const required = ["## Executive view", "## Critical issues", "## Feedback to Project Manager", "## Revision checklist"];
   const lines = text.split(/\r?\n/).map(line => line.trim().toLowerCase());
   const missing = required.filter(heading => !lines.includes(heading.toLowerCase()));
-  if (text.trim().length < 240 || missing.length)
-    return { valid: false, category: "COUNCIL_OUTPUT_INVALID", reason: "Council review is incomplete: " + (missing.join(", ") || "minimum review detail") + "." };
+  if (text.trim().length < 240 || missing.length) {
+    const errors = [
+      ...missing.map(heading => `missing required heading: ${heading}`),
+      ...(text.trim().length < 240 ? ["Council review must include specific, actionable feedback."] : []),
+    ];
+    return { valid: false, category: "COUNCIL_OUTPUT_INVALID", reason: "Council review is incomplete: " + (missing.join(", ") || "minimum review detail") + ".", errors };
+  }
   return { valid: true, category: null, reason: "Council review contains the required assessment and revision feedback." };
 }
 function validateClientBrief(projectRoot, projectId) {
@@ -976,7 +981,7 @@ export async function runDemo({
         throw Object.assign(new Error(conflict), {
           code: "INSTALL_MARKER_CONFLICT",
         });
-      
+
       // Fingerprint current inputs so old output is reused only for the same evidence state.
       record.dependencyFingerprint = inputState(
         projectRoot,
@@ -1062,6 +1067,7 @@ export async function runDemo({
         inputs: record.inputFiles, output: entry.output,
         artifactInstructions: entry.employeeId === "project-manager" ? managementOutputTemplate() : "",
         completeCandidate: null,
+        repairValidationFailures: entry.employeeId === "project-manager",
         validationIssues: validation => validation.category === "MANAGEMENT_REPORT_INCOMPLETE" ? validation.errors : [],
         validateCandidate: candidate => validateMarkdown(candidate, entry.employeeId === "project-manager" ? promptWorkflow : null),
       };
@@ -1138,7 +1144,7 @@ export async function runDemo({
     manifest.councilReview = review;
     writeJson(manifestPath, manifest);
     try {
-      await onProgress({ status: "started", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId });
+      await onProgress({ status: "started", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, phase: "council-review", inputReportSha256: review.reviewedReportHash });
       const councilInputState = inputState(projectRoot, ROSTER.map(row => row.output), false);
       if (!councilInputState.valid) throw Object.assign(new Error("Council source artifacts are incomplete."), { code: "COUNCIL_INPUTS_INVALID" });
       review.inputFiles = councilInputState.items;
@@ -1157,6 +1163,8 @@ export async function runDemo({
         projectRoot, employeeRoot: councilRoot, routine: COUNCIL_REVIEW.routine,
         inputs: review.inputFiles, output: COUNCIL_REVIEW.output,
         artifactInstructions: "Return only the complete Council review in Markdown with the exact headings in the task. Include the four evidence sections Established facts, Missing evidence, Assumptions, and Recommendations. Cite source artifact filenames and provide actionable feedback. Do not repeat confidential source content unnecessarily.",
+        repairValidationFailures: true,
+        validationIssues: validation => validation.errors || [],
         validateCandidate: candidate => validateCouncilReview(candidate),
       };
       const execute = executor || ((s, task, opts) => spawnCodex(s, task, opts));
@@ -1175,7 +1183,7 @@ export async function runDemo({
       review.outputHash = hashFile(councilPath);
       review.finishedAt = new Date().toISOString();
       review.status = "reviewed";
-      await onProgress({ status: "completed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, valid: true });
+      await onProgress({ status: "completed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, phase: "council-review", inputReportSha256: review.reviewedReportHash, valid: true });
       writeJson(manifestPath, manifest);
 
       // Give the Council feedback and the original draft back to the Project Manager for one bounded revision.
@@ -1188,7 +1196,7 @@ export async function runDemo({
       if (!revisionState.valid) throw Object.assign(new Error("Council feedback or Project Manager source artifacts are missing."), { code: "COUNCIL_REVISION_INPUTS_INVALID" });
       review.projectManagerRevision = { status: "running", startedAt: new Date().toISOString(),
         reviewedFeedbackHash: review.outputHash, inputFiles: revisionState.items };
-      await onProgress({ status: "started", employeeId: pmEntry.employeeId, projectId, runId });
+      await onProgress({ status: "started", employeeId: pmEntry.employeeId, projectId, runId, phase: "project-manager-revision", inputReportSha256: review.reviewedReportHash });
       writeJson(manifestPath, manifest);
       const promptWorkflow = ROSTER.slice(0, -1).map(row => statuses.get(row.employeeId)).filter(Boolean).map(row => ({
         employeeId: row.employeeId, routine: row.routine, status: row.status,
@@ -1208,6 +1216,7 @@ export async function runDemo({
         inputs: revisionState.items, output: pmEntry.output,
         artifactInstructions: managementOutputTemplate(),
         completeCandidate: null,
+        repairValidationFailures: pmEntry.employeeId === "project-manager",
         validationIssues: validation => validation.category === "MANAGEMENT_REPORT_INCOMPLETE" ? validation.errors : [],
         validateCandidate: candidate => validateMarkdown(candidate, promptWorkflow),
       };
@@ -1242,14 +1251,14 @@ export async function runDemo({
       review.projectManagerRevision.outputHash = pmRecord.outputHash;
       review.status = "completed";
       review.finishedAt = pmRecord.finishedAt;
-      await onProgress({ status: "completed", employeeId: pmEntry.employeeId, projectId, runId, valid: true });
+      await onProgress({ status: "completed", employeeId: pmEntry.employeeId, projectId, runId, phase: "project-manager-revision", inputReportSha256: review.reviewedReportHash, revisedReportSha256: pmRecord.outputHash, valid: true });
       writeJson(manifestPath, manifest);
     } catch (error) {
       review.status = "failed";
       review.failureCode = error.code || "COUNCIL_REVIEW_FAILED";
       review.finishedAt = new Date().toISOString();
       if (review.projectManagerRevision?.status === "running") {
-        try { await onProgress({ status: "failed", employeeId: "project-manager", projectId, runId, failure: "Project Manager revision did not pass validation (" + review.failureCode + "). Read working/council-review.md, address its checklist, and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
+        try { await onProgress({ status: "failed", employeeId: "project-manager", projectId, runId, phase: "project-manager-revision", inputReportSha256: review.reviewedReportHash, failure: "Project Manager revision did not pass validation (" + review.failureCode + "). Read working/council-review.md, address its checklist, and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
         const failedPm = statuses.get("project-manager");
         if (failedPm) {
           failedPm.status = "failed";
@@ -1264,7 +1273,7 @@ export async function runDemo({
         review.projectManagerRevision.failureCode = error.code || "PROJECT_MANAGER_REVISION_FAILED";
         review.projectManagerRevision.finishedAt = review.finishedAt;
       } else if (review.status === "failed") {
-        try { await onProgress({ status: "failed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, failure: "Council review did not produce valid feedback (" + review.failureCode + "). Check the Council stage and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
+        try { await onProgress({ status: "failed", employeeId: COUNCIL_REVIEW.employeeId, projectId, runId, phase: "council-review", inputReportSha256: review.reviewedReportHash, failure: "Council review did not produce valid feedback (" + review.failureCode + "). Check the Council stage and rerun; no customer report was sent.", reasonCode: review.failureCode }); } catch {}
       }
       writeJson(manifestPath, manifest);
     }
