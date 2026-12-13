@@ -62,6 +62,7 @@ let emailDelivery;
 let workerSheets = null;
 const EMAIL_STATUS_TAB = "Email Delivery";
 const EMAIL_STATUS_HEADERS = ["Project ID", "Customer receipt", "Boss intake notice", "Customer report (Boss CC)", "Updated At"];
+const COUNCIL_ACTIVITY_HEADERS = ["Project ID", "Parent Task ID", "Timestamp", "Phase", "Status", "Reviewer", "Model Count", "Outcome Code", "Input Report SHA-256", "Revised Report SHA-256"];
 const emailStatusCache = new Map();
 
 async function flushEmailDelivery() {
@@ -537,6 +538,22 @@ async function processJob(sheets, job) {
     }
     if (result.manifest.finalStatus !== "completed") {
       const message = formatStopFeedback(result.manifest.stopFeedback);
+      const councilReview = result.manifest.councilReview;
+      if (emailDelivery?.enabled && councilReview?.status === "failed") {
+        const issue = councilReview.projectManagerRevision?.status === "failed"
+          ? "The Council review produced feedback, but the Project Manager's revised report did not pass validation."
+          : `The Council could not produce a valid report review (${councilReview.failureCode || "COUNCIL_REVIEW_FAILED"}).`;
+        const suggestedFix = councilReview.projectManagerRevision?.status === "failed"
+          ? "The Project Manager should use working/council-review.md to correct the report, then rerun host validation. Customer delivery remains held until a validated report is available."
+          : "The Council agent should regenerate its review from the eight validated specialist outputs and the Project Manager draft, then the Project Manager should apply the checklist and pass report validation.";
+        try {
+          emailDelivery.queueCouncilBlocker(projectId, { runId: result.manifest.runId || parent.taskId, issue, suggestedFix });
+          await emailDelivery.flush({ projectId, kinds: ["council-blocker"] });
+          await recordEmailDelivery(sheets, projectId);
+        } catch (error) {
+          workerLog(`Boss Council alert could not be sent; ${error.code || "EMAIL_COUNCIL_NOTICE_FAILED"}.`);
+        }
+      }
       let feedbackSaved = false;
       try { feedbackSaved = await saveWorkflowStopFeedback(sheets, job, projectId, result.manifestPath, result.manifest); }
       catch { workerLog("Internal workflow feedback could not be saved to Run Outputs; the blocked task still contains the suggested fix."); }
@@ -604,6 +621,35 @@ async function ensureEmailTaskRow(sheets, queuedTask) {
   });
 }
 
+async function appendCouncilActivity(sheets, stages, progress) {
+  if (!progress.phase || !["council-review", "project-manager-revision"].includes(progress.phase)) return;
+  const task = stages.get(progress.employeeId);
+  const reviewer = progress.phase === "council-review" ? "Council" : "Project Manager";
+  const row = [
+    progress.projectId || task?.projectId || "",
+    task?.parentTaskId || "",
+    new Date().toISOString(),
+    progress.phase,
+    progress.status || "",
+    reviewer,
+    "",
+    progress.reasonCode || progress.failureCode || (progress.valid === true ? "validated" : ""),
+    progress.inputReportSha256 || "",
+    progress.revisedReportSha256 || "",
+  ];
+  try {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: spreadsheetId(),
+      range: quotedTab("Council Activity") + "!A:J",
+      valueInputOption: "RAW",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: [row] },
+    });
+  } catch {
+    workerLog("Council Activity could not be written to Google Sheets; workflow status remains in Task Ledger.");
+  }
+}
+
 async function updateEmailProgress(sheets, stages, progress) {
   const task = stages.get(progress.employeeId);
   if (!task) return;
@@ -613,6 +659,7 @@ async function updateEmailProgress(sheets, stages, progress) {
     : "";
   if (task.status === "Completed") task.completionTime = new Date().toISOString();
   await updateTask(sheets, task);
+  await appendCouncilActivity(sheets, stages, progress);
   workerLog(`Employee ${progress.employeeId}: ${task.status}`);
 }
 
@@ -1090,6 +1137,7 @@ server.listen(port, "0.0.0.0", async () => {
     workerSheets = sheets;
     await ensureTab(sheets, TASK_TAB, TASK_HEADERS);
     await ensureOutputsTab(sheets);
+    await ensureTab(sheets, "Council Activity", COUNCIL_ACTIVITY_HEADERS);
     if (emailDelivery?.enabled) await ensureTab(sheets, EMAIL_STATUS_TAB, EMAIL_STATUS_HEADERS);
     console.log("Google Sheet queue connected; checking for queued work.");
     if (process.env.EMAIL_INTAKE_ENABLED === "true") {
