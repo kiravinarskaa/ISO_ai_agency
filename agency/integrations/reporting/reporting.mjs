@@ -651,15 +651,15 @@ const CLARIFICATION_LABELS = new Set([
 /** Compose a fixed, plain-text request from allowed intake gaps; never use model-written email copy. */
 export function composeCustomerClarification({ projectId, subject, missingInformation }) {
   if (!safeId(projectId) || typeof subject !== "string" || /[\r\n]/.test(subject) ||
-      !Array.isArray(missingInformation) || !missingInformation.length || missingInformation.length > 8 ||
+      !Array.isArray(missingInformation) || !missingInformation.length || missingInformation.length > 4 ||
       missingInformation.some((item) => typeof item !== "string" || !CLARIFICATION_LABELS.has(item)))
     fail("CUSTOMER_CLARIFICATION", "Clarification request contains invalid or unapproved fields.");
   const questionText = {
     "client objective": "What would you like the review to help you achieve, and do you have a target date?",
     "objective": "What would you like the review to help you achieve, and do you have a target date?",
-    "proposed scope": "Which services, teams and business activities should the review cover?",
+    "proposed scope": "Which services, teams, business activities and key IT systems should the review cover? A short, high-level list is enough.",
     "bounded scope": "Which services, teams and business activities should the review cover?",
-    "systems in scope": "Which applications, IT services and devices should we include? A short list is enough to get started.",
+    "systems in scope": "Which services, teams, business activities and key IT systems should the review cover? A short, high-level list is enough.",
     "systems": "Which applications, IT services and devices should we include? A short list is enough to get started.",
     "operating locations": "Where does your team work? Please include offices, remote working and cloud hosting locations where known.",
     "locations": "Where does your team work? Please include offices, remote working and cloud hosting locations where known.",

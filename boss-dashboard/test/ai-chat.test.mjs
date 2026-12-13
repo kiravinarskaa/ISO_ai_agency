@@ -77,6 +77,10 @@ test('Ask the team prefers the private OpenJarvis orchestrator and includes dyna
   assert.match(sent.messages[0].content, /call get_latest_customer_inquiry first/);
   assert.match(sent.messages[0].content, /send_customer_clarification/);
   assert.match(sent.messages[0].content, /never include the customer sender address/);
+  assert.match(sent.messages[0].content, /no more than four approved fields/);
+  assert.match(sent.messages[0].content, /treat that as the selection and authorization to proceed/);
+  assert.match(sent.messages[0].content, /do not ask them to confirm again/);
+  assert.match(sent.messages[0].content, /If they say the list is too much before sending, stop and narrow it without sending/);
   assert.match(sent.messages[0].content, /one short paragraph, usually one to three sentences/);
   assert.match(sent.messages[0].content, /prepare a proposal first, then say it is not queued/);
   assert.match(sent.messages[0].content, /exactly CONFIRM <proposal_id>/);

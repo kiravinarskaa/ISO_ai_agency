@@ -1,7 +1,6 @@
 export const CLARIFICATION_FIELDS = Object.freeze([
-  "client objective", "objective", "proposed scope", "bounded scope",
-  "systems in scope", "systems", "operating locations", "locations",
-  "source-backed client information", "validated client brief",
+  "objective", "proposed scope", "systems in scope", "operating locations",
+  "source-backed client information",
 ]);
 
 const isProjectId = value => /^INTAKE-[a-f0-9]{24}$/.test(String(value || ""));
@@ -66,8 +65,8 @@ export function validateCustomerClarification({ projectId, latestProjectId, sour
     throw Object.assign(new Error("The sender or original email cannot be verified for a reply."), { code: "CLARIFICATION_SOURCE_UNVERIFIED" });
   if (source.attachmentsRequireReview === true)
     throw Object.assign(new Error("The inquiry has attachments that need review before replying."), { code: "CLARIFICATION_ATTACHMENT_REVIEW" });
-  if (!Array.isArray(missingInformation) || missingInformation.length < 1 || missingInformation.length > 8 ||
+  if (!Array.isArray(missingInformation) || missingInformation.length < 1 || missingInformation.length > 4 ||
       missingInformation.some(item => !CLARIFICATION_FIELDS.includes(item)))
-    throw Object.assign(new Error("Choose one to eight approved clarification fields."), { code: "CLARIFICATION_FIELDS_INVALID" });
+    throw Object.assign(new Error("Choose one to four essential clarification fields."), { code: "CLARIFICATION_FIELDS_INVALID" });
   return true;
 }

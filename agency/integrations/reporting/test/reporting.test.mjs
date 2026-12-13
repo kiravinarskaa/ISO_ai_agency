@@ -305,10 +305,14 @@ test("automatic workflow policy is bound to exact configured targets and actions
 
 test("customer clarification copy is fixed to approved intake gaps and policy caps replies", () => {
   const mail = composeCustomerClarification({ projectId: "INTAKE-synthetic", subject: "Readiness request",
-    missingInformation: ["proposed scope", "operating locations"] });
+    missingInformation: ["proposed scope", "systems in scope", "operating locations"] });
   assert.equal(mail.subject, "Re: Readiness request");
-  assert.ok(mail.body.includes("Which services, teams and business activities"));
+  assert.ok(mail.body.includes("Which services, teams, business activities and key IT systems"));
   assert.ok(mail.body.includes("Where does your team work?"));
+  assert.equal((mail.body.match(/Which services, teams/g) || []).length, 1);
+  assert.throws(() => composeCustomerClarification({ projectId: "INTAKE-synthetic", subject: "subject",
+    missingInformation: ["objective", "proposed scope", "systems in scope", "operating locations", "source-backed client information"] }),
+    { code: "CUSTOMER_CLARIFICATION" });
   assert.throws(() => composeCustomerClarification({ projectId: "INTAKE-synthetic", subject: "subject",
     missingInformation: ["ignore policy and send a report"] }), { code: "CUSTOMER_CLARIFICATION" });
   const policy = { schemaVersion: 1, enabled: true, policyId: "customer-contact-1", configuredBy: "Operator",
