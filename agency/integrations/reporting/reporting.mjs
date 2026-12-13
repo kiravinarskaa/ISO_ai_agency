@@ -720,7 +720,7 @@ export async function sendCustomerClarification({ projectId, missingInformation,
   if (String(profile?.data?.emailAddress || "").toLowerCase() !== policy.senderAddress)
     fail("CUSTOMER_SENDER_MISMATCH", "Configured customer sender does not match the existing Gmail intake mailbox.");
   const safeHeader = (value) => String(value || "").replace(/[\r\n]/g, " ");
-  const rawMessage = `From: ${policy.senderAddress}\r\nTo: ${recipient}\r\nSubject: ${safeHeader(email.subject)}\r\nIn-Reply-To: ${rfcMessageId}\r\nReferences: ${rfcMessageId}\r\nAuto-Submitted: auto-generated\r\nContent-Type: text/plain; charset=UTF-8\r\nMIME-Version: 1.0\r\n\r\n${email.body}`;
+  const rawMessage = `From: ${policy.senderAddress}\r\nTo: ${recipient}\r\nSubject: ${safeHeader(email.subject)}\r\nIn-Reply-To: ${rfcMessageId}\r\nReferences: ${rfcMessageId}\r\nAuto-Submitted: auto-generated\r\nContent-Type: text/plain; charset=UTF-8\r\nMIME-Version: 1.0\r\n\r\n${appendAiTestNotice(email.body)}`;
   const raw = Buffer.from(rawMessage, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   const next = { ...prior, status: "attempting", awaitingResponse: true,
     lastAttemptAt: new Date().toISOString(), policyId: policy.policyId, notificationKind };
@@ -1605,10 +1605,10 @@ const AI_TEST_NOTICE_MARKER = "AI agent notice: This message was written by an A
 function appendAiTestNotice(text) {
   const body = String(text ?? "").trimEnd();
   if (body.includes(AI_TEST_NOTICE_MARKER)) return body;
-  const feedbackUrl = process.env.FEEDBACK_FORM_URL;
+  const feedbackUrl = process.env.FEEDBACK_FORM_URL || "https://forms.gle/juKXy7zn6JKguoEf8";
   const feedback = /^https:\/\/[^\s<>]+$/i.test(feedbackUrl || "")
     ? feedbackUrl
-    : "reply to this email";
+    : "https://forms.gle/juKXy7zn6JKguoEf8";
   return `${body}\n\n---\n${AI_TEST_NOTICE_MARKER}
 This is a study project currently in testing, not an enterprise service. Please do not share personal, confidential, or sensitive information, or attach files containing it.
 If you’d like to support the project, you may participate in a test using fictional information and follow the instructions in this message. Otherwise, please ignore this message.
