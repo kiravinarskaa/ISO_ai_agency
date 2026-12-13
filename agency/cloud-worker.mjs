@@ -507,6 +507,8 @@ async function processJob(sheets, job) {
     const result = await runDemo({
       workspaceRoot: WORKSPACE_DIR,
       projectId,
+      trigger: "event",
+      taskId: job.taskId,
       onProgress: async (progress) => {
         const task = stages.get(progress.employeeId);
         if (!task) return;
@@ -646,6 +648,8 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
     const result = await runDemo({
       workspaceRoot: WORKSPACE_DIR,
       projectId,
+      trigger: "event",
+      taskId: parent.taskId,
       onProgress: (progress) => updateEmailProgress(sheets, stages, progress),
     });
     const reportSaved = result.manifest.finalStatus === "completed"
