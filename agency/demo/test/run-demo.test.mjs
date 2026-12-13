@@ -337,9 +337,28 @@ test("guard invocation uses supported employee arguments and preserves failures"
     );
     assert.equal(eventAllowed.ok, true);
     const triggerIndex = captured.args.indexOf("--trigger");
-    assert.deepEqual(captured.args.slice(triggerIndex, triggerIndex + 4), [
-      "--trigger", "event", "--task-id", eventTaskId,
-    ]);
+    assert.equal(triggerIndex, -1, "specialist guards do not accept event CLI flags");
+    assert.equal(eventAllowed.ok, true);
+
+    const eventScheduleSkip = runGuard(
+      employeeRoot,
+      otherEmployee,
+      projectRoot,
+      { dryRun: false, trigger: "event", taskId: eventTaskId },
+      () => ({ status: 10, stdout: JSON.stringify({ verdict: "skipped-out-of-window", notes: ["weekday policy"] }), stderr: "" }),
+    );
+    assert.equal(eventScheduleSkip.ok, true);
+    assert.equal(eventScheduleSkip.scheduleOverride, "skipped-out-of-window");
+
+    const eventPause = runGuard(
+      employeeRoot,
+      otherEmployee,
+      projectRoot,
+      { dryRun: false, trigger: "event", taskId: eventTaskId },
+      () => ({ status: 10, stdout: '{"verdict":"skipped-paused"}', stderr: "" }),
+    );
+    assert.equal(eventPause.ok, false, "event trigger must still honor PAUSED");
+
 
     const failed = runGuard(
       employeeRoot,
