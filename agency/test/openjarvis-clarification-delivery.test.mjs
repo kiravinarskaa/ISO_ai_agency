@@ -39,9 +39,9 @@ test("OpenJarvis clarification flush sends only the requested project and event 
   assert.equal(results[0].kind, "customer-clarification");
   assert.equal(results[0].status, "sent");
   const mime = Buffer.from(sent[0].raw, "base64url").toString();
-  const bodyPart = mime.match(/Content-Transfer-Encoding: base64\\r\\n\\r\\n([A-Za-z0-9+\\/=\\r\\n]+)\\r\\n--/);
+  const bodyPart = mime.match(/Content-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+\/=\r\n]+)\r\n--/);
   assert.ok(bodyPart);
-  assert.match(Buffer.from(bodyPart[1].replace(/\\s/g, ""), "base64").toString(), /What would you like the review to help you achieve/);
+  assert.match(Buffer.from(bodyPart[1].replace(/\s/g, ""), "base64").toString(), /What would you like the review to help you achieve/);
   assert.deepEqual(delivery.status(projectId).states, {
     "customer-clarification": "sent",
     "customer-receipt": "pending",
