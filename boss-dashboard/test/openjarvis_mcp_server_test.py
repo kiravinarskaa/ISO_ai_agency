@@ -29,6 +29,10 @@ class OpenJarvisCustomerToolsTest(unittest.TestCase):
         self.assertEqual(len(replies), 2)
         tools = {tool["name"]: tool for tool in replies[1]["result"]["tools"]}
         self.assertIn("get_latest_customer_inquiry", tools)
+        retry = tools["prepare_task"]
+        self.assertIn("email-intake-eight-agent-retry", retry["inputSchema"]["properties"]["execution_mode"]["enum"])
+        self.assertIn("retry_of_task_id", retry["inputSchema"]["properties"])
+        self.assertIn("blocked parent task ID", retry["description"])
         self.assertIn("send_customer_clarification", tools)
         schema = tools["send_customer_clarification"]["inputSchema"]
         self.assertEqual(schema["properties"]["missing_information"]["maxItems"], 4)
