@@ -22,3 +22,12 @@ Use only provided project files. In the artifact distinguish: **Established fact
 Perform only this role's mission: Coordinate the readiness project, verify specialist outputs and compile a consolidated report.
 
 Write Markdown to `{project_root}/working/final-agency-report.md`. Create the `working` directory if absent. This is the only project artifact this employee may write. Cite input paths inline. If an input is missing, still produce a concise blocker artifact that names it and does not fill its contents by guess. State limitations and next evidence needed. No network, email, publishing, scheduling, spending, Gmail, or credential actions.
+
+
+## Customer-facing report requirements
+
+- State plainly whether the client appears ready, not yet ready, or cannot yet be assessed from the available evidence. Explain the basis and do not promise certification.
+- Give the customer the main gaps, their practical impact, and a short prioritized list of recommendations and next steps.
+- Separate client-reported claims from documents or records actually reviewed. Identify missing evidence and how it limits the conclusion.
+- Keep employee names, worker statuses, Council feedback, run IDs, validation details, internal artifacts, and workflow performance out of the report. Those belong in internal run records only.
+- Ask for missing information in one consolidated request. Do not send repeated requests for already supplied details; if the customer confirms evidence is unavailable, proceed with that limitation clearly stated.
