@@ -10,27 +10,32 @@ test("a successful email retry is the current run, not joined to its blocked fir
     {
       taskId: originalTaskId, parentTaskId: originalTaskId, projectId,
       employeeId: "client-manager", executionMode: "email-intake-eight-agent",
-      status: "Blocked", updatedAt: "2026-12-13T08:44:43.677Z", title: "Original request",
+      timestamp: "2026-12-13T08:40:00.000Z", status: "Completed",
+      updatedAt: "2026-12-13T10:05:39.473Z", title: "Original request",
     },
     {
       taskId: "old-council-stage", parentTaskId: originalTaskId, projectId,
       employeeId: "council", executionMode: "email-intake-eight-agent-council-stage",
-      status: "Blocked", updatedAt: "2026-12-13T08:44:43.677Z", title: "Council review",
+      timestamp: "2026-12-13T08:44:43.000Z", status: "Blocked",
+      updatedAt: "2026-12-13T08:44:43.677Z", title: "Council review",
     },
     {
       taskId: retryTaskId, parentTaskId: originalTaskId, projectId,
       employeeId: "client-manager", executionMode: "email-intake-eight-agent-retry",
-      status: "Completed", updatedAt: "2026-12-13T10:05:31.826Z", title: "Retried request",
+      timestamp: "2026-12-13T10:04:21.287Z", status: "Completed",
+      updatedAt: "2026-12-13T10:05:33.356Z", title: "Retried request",
     },
     {
       taskId: "new-council-stage", parentTaskId: retryTaskId, projectId,
       employeeId: "council", executionMode: "email-intake-eight-agent-council-stage",
-      status: "Completed", updatedAt: "2026-12-13T10:05:22.082Z", title: "Council review",
+      timestamp: "2026-12-13T10:04:31.000Z", status: "Completed",
+      updatedAt: "2026-12-13T10:05:22.082Z", title: "Council review",
     },
     {
       taskId: "new-pm-stage", parentTaskId: retryTaskId, projectId,
       employeeId: "project-manager", executionMode: "email-intake-eight-agent-stage",
-      status: "Completed", updatedAt: "2026-12-13T10:05:31.826Z", title: "Project Manager",
+      timestamp: "2026-12-13T10:04:32.000Z", status: "Completed",
+      updatedAt: "2026-12-13T10:05:31.826Z", title: "Project Manager",
     },
   ];
   const decorated = decorateRuns(tasks);
