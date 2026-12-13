@@ -259,6 +259,30 @@ for (const invalidPM of [false, true]) test(invalidPM
   assert.match(report, /Host-recorded snapshot/);
 });
 
+
+test("event-triggered run passes its stable task ID through every employee guard", async () => {
+  const f = fixture();
+  const seen = [];
+  try {
+    await runDemo({
+      workspaceRoot: f.workspace,
+      projectId: "TEST-001",
+      dryRun: true,
+      trigger: "event",
+      taskId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      guard: async (_root, entry, _project, options) => {
+        seen.push({ employeeId: entry.employeeId, ...options });
+        return { ok: true, verdict: "run" };
+      },
+    });
+    assert.ok(seen.length > 0);
+    assert.ok(seen.every(row => row.trigger === "event"));
+    assert.ok(seen.every(row => row.taskId === "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"));
+  } finally {
+    f.cleanup();
+  }
+});
+
 // Test goal: guard arguments match each employee CLI and subprocess failures remain denials.
 test("guard invocation uses supported employee arguments and preserves failures", () => {
   const employeeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "iso-guard-test-"));
@@ -302,6 +326,20 @@ test("guard invocation uses supported employee arguments and preserves failures"
     assert.equal(otherAllowed.ok, true);
     assert.notEqual(projectRootIndex, -1);
     assert.equal(captured.args[projectRootIndex + 1], projectRoot);
+
+    const eventTaskId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const eventAllowed = runGuard(
+      employeeRoot,
+      otherEmployee,
+      projectRoot,
+      { dryRun: false, trigger: "event", taskId: eventTaskId },
+      successfulSpawn,
+    );
+    assert.equal(eventAllowed.ok, true);
+    const triggerIndex = captured.args.indexOf("--trigger");
+    assert.deepEqual(captured.args.slice(triggerIndex, triggerIndex + 4), [
+      "--trigger", "event", "--task-id", eventTaskId,
+    ]);
 
     const failed = runGuard(
       employeeRoot,
