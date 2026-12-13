@@ -148,7 +148,7 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
     fs.writeFileSync(candidate, text + "\n", { flag: "wx", mode: 0o600 });
     let validation = spec.validateCandidate(candidate);
     const repairLimit = Number.isSafeInteger(spec.maxValidationRepairs)
-      ? Math.max(0, Math.min(spec.maxValidationRepairs, 2))
+      ? Math.max(0, Math.min(spec.maxValidationRepairs, 3))
       : 1;
     for (let attempt = 0; !validation.valid && spec.repairValidationFailures === true && !isJson && attempt < repairLimit; attempt += 1) {
       const issues = (spec.validationIssues?.(validation) || []).slice(0, 20);
