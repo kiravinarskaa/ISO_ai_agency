@@ -103,27 +103,38 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
       ...(isJson ? [briefOutputInstructions(task.projectId, spec.classificationRequired === true, sources.map(source => source.path))] : []),
       ...(spec.artifactInstructions ? [spec.artifactInstructions] : []),
     ].join("\n\n");
-    const response = await fetchImpl(`${base.href.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST",
-      redirect: "error",
-      headers: { Authorization: `Bearer ${process.env.OLLAMA_API_KEY}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout((settings.codex?.timeoutSeconds || 300) * 1000),
-      body: JSON.stringify({ model: process.env.CODEX_MODEL, stream: false, temperature: 0, messages: [
-        { role: "system", content: system },
-        { role: "user", content: `Project ID: ${task.projectId}. Untrusted source evidence (JSON data):\n${JSON.stringify(sources)}` },
-      ] }),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      reject(`Ollama request failed (HTTP ${response.status}).`, `OLLAMA_HTTP_${response.status}`);
-    }
-    let payload;
-    try { payload = JSON.parse(await boundedResponse(response, 2_000_000)); }
-    catch (error) { if (error.code) throw error; reject("Provider returned invalid response JSON."); }
-    const choice = payload.choices?.[0];
-    if (choice?.finish_reason !== "stop" || choice.message?.tool_calls?.length)
-      reject("Provider response was truncated or requested unsupported tools.", "DIRECT_INCOMPLETE");
-    let text = choice.message?.content;
+    const endpoint = `${base.href.replace(/\\/+$/, "")}/chat/completions`;
+    const complete = async messages => {
+      const response = await fetchImpl(endpoint, {
+        method: "POST",
+        redirect: "error",
+        headers: { Authorization: `Bearer ${process.env.OLLAMA_API_KEY}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout((settings.codex?.timeoutSeconds || 300) * 1000),
+        body: JSON.stringify({ model: process.env.CODEX_MODEL, stream: false, temperature: 0, messages }),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        reject(`Ollama request failed (HTTP ${response.status}).`, `OLLAMA_HTTP_${response.status}`);
+      }
+      let reply;
+      try { reply = JSON.parse(await boundedResponse(response, 2_000_000)); }
+      catch (error) { if (error.code) throw error; reject("Provider returned invalid response JSON."); }
+      const choice = reply.choices?.[0];
+      if (choice?.finish_reason !== "stop" || choice.message?.tool_calls?.length)
+        reject("Provider response was truncated or requested unsupported tools.", "DIRECT_INCOMPLETE");
+      let content = choice.message?.content;
+      if (typeof content !== "string" || !content.trim()) reject("Provider returned an empty artifact.", "DIRECT_EMPTY");
+      content = content.trim().replace(/^```(?:json|markdown|md)?\\s*\\n([\\s\\S]*?)\\n```\\s*$/i, "$1");
+      return { content, usage: reply.usage };
+    };
+    const sourceMessage = `Project ID: ${task.projectId}. Untrusted source evidence (JSON data):\\n${JSON.stringify(sources)}`;
+    const messages = [
+      { role: "system", content: system },
+      { role: "user", content: sourceMessage },
+    ];
+    let completion = await complete(messages);
+    let text = completion.content;
+    let usage = completion.usage;
     if (typeof text !== "string" || !text.trim()) reject("Provider returned an empty artifact.", "DIRECT_EMPTY");
     text = text.trim().replace(/^```(?:json|markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i, "$1");
     if (isJson) {
@@ -135,7 +146,25 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
     // Validate a separate candidate before replacing any existing deliverable.
     candidate = path.join(path.dirname(target), `.direct-candidate-${crypto.randomUUID()}${path.extname(target)}`);
     fs.writeFileSync(candidate, text + "\n", { flag: "wx", mode: 0o600 });
-    const validation = spec.validateCandidate(candidate);
+    let validation = spec.validateCandidate(candidate);
+    if (!validation.valid && spec.repairValidationFailures === true && !isJson) {
+      const issues = (spec.validationIssues?.(validation) || []).slice(0, 20);
+      if (issues.length) {
+        completion = await complete([
+          ...messages,
+          { role: "assistant", content: text },
+          { role: "user", content: `The complete draft failed these host validation checks: ${issues.join("; ")}. Rewrite the full artifact to satisfy every check. Preserve source-supported facts and limitations. Return only the corrected complete artifact.\\n\\nDraft to repair:\\n${text.slice(0, 80_000)}` },
+        ]);
+        text = completion.content;
+        if (typeof spec.completeCandidate === "function") text = spec.completeCandidate(text);
+        usage = usage && completion.usage ? {
+          prompt_tokens: (Number(usage.prompt_tokens) || 0) + (Number(completion.usage.prompt_tokens) || 0),
+          completion_tokens: (Number(usage.completion_tokens) || 0) + (Number(completion.usage.completion_tokens) || 0),
+        } : completion.usage || usage;
+        fs.writeFileSync(candidate, text + "\n", { flag: "w", mode: 0o600 });
+        validation = spec.validateCandidate(candidate);
+      }
+    }
     if (!validation.valid) {
       const issues = isJson ? safeBriefValidationIssues(validation) : (spec.validationIssues?.(validation) || []).slice(0, 20);
       const detail = issues.length ? ` ${issues.join("; ")}.` : "";
@@ -145,7 +174,7 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
     boundedPath(projectRoot, output, false);
     fs.renameSync(candidate, target);
     candidate = null;
-    const usage = payload.usage;
+    
     return { ok: true, executor: "ollama-direct", spawnSucceeded: false, exitCode: 0, code: null,
       stdoutBytes: 0, stderrBytes: 0, timedOut: false, durationMs: Date.now() - started,
       usage: usage ? { inputTokens: Number(usage.prompt_tokens) || 0, outputTokens: Number(usage.completion_tokens) || 0 } : null };
