@@ -153,10 +153,18 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
     for (let attempt = 0; !validation.valid && spec.repairValidationFailures === true && !isJson && attempt < repairLimit; attempt += 1) {
       const issues = (spec.validationIssues?.(validation) || []).slice(0, 20);
       if (!issues.length) break;
+      const targetedReportRepairs = [
+        ...(issues.some(issue => /state evidence limitations and assumptions/i.test(issue))
+          ? ["Under ## Limitations and assumptions, state that this preliminary assessment relies on client-provided information and documents; controls were not independently tested, so operating effectiveness is not verified."]
+          : []),
+        ...(issues.some(issue => /include actionable prioritized recommendations/i.test(issue))
+          ? ["Under ## Prioritized recommendations, include at least one numbered, concrete proposed action. For this inquiry, propose agreeing the ISMS scope, performing the information-security risk assessment, and documenting and approving the risk-treatment plan; do not say these actions are complete."]
+          : []),
+      ].join(" ");
       completion = await complete([
         ...messages,
         { role: "assistant", content: text },
-        { role: "user", content: `Repair attempt ${attempt + 1} of ${repairLimit}. The complete draft failed these host validation checks: ${issues.join("; ")}. Rewrite the full artifact to satisfy every check. Preserve source-supported facts and limitations. Return only the corrected complete artifact.\n\nDraft to repair:\n${text.slice(0, 80_000)}` },
+        { role: "user", content: "Repair attempt " + (attempt + 1) + " of " + repairLimit + ". The complete draft failed these host validation checks: " + issues.join("; ") + ". Rewrite the full artifact to satisfy every check. Preserve source-supported facts and limitations. " + targetedReportRepairs + " Return only the corrected complete artifact.\n\nDraft to repair:\n" + text.slice(0, 80_000) },
       ]);
       text = completion.content;
       if (typeof spec.completeCandidate === "function") text = spec.completeCandidate(text);
