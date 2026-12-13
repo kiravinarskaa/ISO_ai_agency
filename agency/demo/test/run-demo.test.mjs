@@ -227,13 +227,11 @@ for (const invalidPM of [false, true]) test(invalidPM
     if (councilCall) content = `# Council review\n\n## Executive view\nThe report is grounded in the supplied project materials.\n\n## Critical issues\nNo unsupported claims found. The scope limitations remain clear.\n\n## Feedback to Project Manager\nKeep limitations visible and preserve citations to the underlying source artifacts.\n\n## Revision checklist\n- Preserve source references and caveats.\n- Keep assumptions separate from verified facts.\n\n## Established facts\nThe report includes evidence supported statements.\n\n## Missing evidence\nNo additional evidence was supplied for this test.\n\n## Assumptions\nNo facts are assumed beyond the provided synthetic test data.\n\n## Recommendations\nKeep evidence limitations visible to the customer.\n`;
     if (row.employeeId === "project-manager") {
       if (revisionCall) pmRevisionCall = true;
-      content += "\n" + ['Executive summary','Scope and evidence basis','Findings and business impact','Work completed and remediation status','Remediation roadmap','Metrics and limitations','Employee contributions'].map(title => '## '+title+'\nTest source supported summary.').join('\n') + '\nNo material issues can be established from the supplied evidence.\n';
-      const outcomes = revisionCall ? null : JSON.parse(system.match(/Prior observed outcomes: (\[[^\n]+\])/)[1]);
-      // Model omits IDs/statuses: the host must add the observed snapshot.
+      content += "\n" + ['Executive summary','Readiness conclusion','Scope and evidence reviewed','Key gaps and business impact','Prioritized recommendations','Suggested next steps','Limitations and assumptions'].map(title => '## '+title+'\nTest source-supported customer summary.').join('\n') + '\nThe client is not yet ready for certification based on the supplied evidence; target timeline is June 2027.\n1. Establish and approve the ISMS scope and risk assessment.\n### Gap 1 Formal ISMS not established\nEvidence and confidence: Client-reported fact in the intake.\nGap: No formal ISMS is in place.\nBusiness impact: Security risks may not be consistently managed.\nRecommended action: Establish the ISMS.\nPriority: High.\nSuggested owner: Management proposal.\nSuggested target: Before June 2027.\n';
       if (!revisionCall) {
-        assert.equal(outcomes.length, 7);
         assert.match(body.messages[1].content, /working\/evidence-register.md/);
-        assert.match(system, /Required report layout follows/);
+        assert.match(system, /Customer report requirements/);
+        assert.doesNotMatch(system, /Prior observed outcomes|Execution status table|Employee contributions/);
       }
       if (invalidPM && !revisionCall) content = VALID_MD;
     }
@@ -246,7 +244,7 @@ for (const invalidPM of [false, true]) test(invalidPM
     assert.notEqual(result.manifest.finalStatus, "completed");
     const manager = result.manifest.agents.at(-1);
     assert.equal(manager.validation.category, "MANAGEMENT_REPORT_INCOMPLETE");
-    assert.match(manager.validation.reason, /missing management section: Executive summary/);
+    assert.match(manager.validation.reason, /missing customer report section: Executive summary/);
     assert.ok(!manager.validation.reason.includes("absent or unsafe"));
     assert.equal(fs.existsSync(path.join(f.project, "working/final-agency-report.md")), false);
     return;
@@ -255,8 +253,10 @@ for (const invalidPM of [false, true]) test(invalidPM
   assert.ok(result.manifest.agents.every(row => row.validation.valid));
   assert.ok(fs.existsSync(path.join(f.project, "working/final-agency-report.docx")));
   const report = fs.readFileSync(path.join(f.project, "working/final-agency-report.md"), "utf8");
-  for (const row of ROSTER.slice(0, -1)) assert.ok(report.includes(`| ${row.employeeId} |`));
-  assert.match(report, /Host-recorded snapshot/);
+  assert.doesNotMatch(report, /^## (?:Execution status|Employee contributions|Metrics and limitations)$/im);
+  assert.doesNotMatch(report, /Host-recorded snapshot|\| (?:client-manager|isms-readiness-planner|council) \|/i);
+  assert.match(report, /not yet ready for certification/i);
+  assert.match(report, /Prioritized recommendations/);
 });
 
 
@@ -404,7 +404,7 @@ function writingExecutor(
       return { ok: false, exitCode: 7, error: "mock failure" };
     const match =
       invocation.prompt.match(
-        /Required output filename: ([^\n]+?)\. It must be created/,
+        /Required output filename: ([^\n]+?)(?:\. It must be created|\. Create the customer-facing report)/,
       ) || invocation.prompt.match(/Required output: ([^\n]+)/);
     const relative = match?.[1];
     if (isCouncil) {
@@ -416,17 +416,8 @@ function writingExecutor(
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       let content = invalidAt === employeeId ? "# incomplete\n" : VALID_MD;
       if (employeeId === "project-manager") {
-        content += "\n" + ['Executive summary','Scope and evidence basis','Findings and business impact','Work completed and remediation status','Remediation roadmap','Metrics and limitations','Employee contributions'].map(title => '## '+title+'\nTest source supported summary.').join('\n') + '\nNo material issues can be established from the supplied evidence.\n';
-        const raw = invocation.prompt.match(
-          /Prior observed outcomes: (\[[^\n]+\])/,
-        );
-        const rows = raw ? JSON.parse(raw[1]) : [];
-        content +=
-          "\n## Execution status\n" +
-          rows
-            .map((row) => `| ${row.employeeId} | ${row.status} |`)
-            .join("\n") +
-          "\n";
+        content += "\n" + ['Executive summary','Readiness conclusion','Scope and evidence reviewed','Key gaps and business impact','Prioritized recommendations','Suggested next steps','Limitations and assumptions'].map(title => '## '+title+'\nTest source-supported customer summary.').join('\n') + '\nThe client is not yet ready for certification based on the supplied evidence; target timeline is June 2027.\n1. Establish and approve the ISMS scope and risk assessment.\n### Gap 1 Formal ISMS not established\nEvidence and confidence: Client-reported fact in the intake.\nGap: No formal ISMS is in place.\nBusiness impact: Security risks may not be consistently managed.\nRecommended action: Establish the ISMS.\nPriority: High.\nSuggested owner: Management proposal.\nSuggested target: Before June 2027.\n';
+
       }
       fs.writeFileSync(dest, content);
     }
@@ -699,13 +690,9 @@ test("project isolation rejects traversal and agent prompt names explicit projec
       guard,
     });
     assert.ok(seen.every((row) => row.prompt.includes(f.project)));
-    assert.ok(
-      seen.every((row) =>
-        row.prompt.includes(
-          "Established facts, Missing evidence, Assumptions, and Recommendations",
-        ),
-      ),
-    );
+    assert.ok(seen.every((row) => row.employeeId === "project-manager"
+      ? row.prompt.includes("customer-facing report using the exact headings")
+      : row.prompt.includes("Established facts, Missing evidence, Assumptions, and Recommendations")));
   } finally {
     f.cleanup();
   }
@@ -1019,8 +1006,9 @@ test("unchanged specialist artifacts are reused by dependency hash on a safe rer
       preflight,
       guard,
     });
-    assert.deepEqual(thirdSeen.map(row => row.employeeId), ["project-manager"]);
-    assert.equal(third.manifest.agents.at(-1).status, "completed");
+    // Internal status changes no longer force a customer-report revision.
+    assert.deepEqual(thirdSeen.map(row => row.employeeId), []);
+    assert.equal(third.manifest.agents.at(-1).status, "reused-validated");
     assert.equal(third.manifest.agents.at(-1).reportRevision.status, "completed");
   } finally {
     f.cleanup();

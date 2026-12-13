@@ -645,7 +645,7 @@ export async function sendCustomerNotification({ projectId, kind, manifestPath }
 const CLARIFICATION_LABELS = new Set([
   "client objective", "proposed scope", "systems in scope", "operating locations",
   "source-backed client information", "validated client brief", "objective", "bounded scope",
-  "systems", "locations",
+  "systems", "locations", "supporting security documentation or evidence",
 ]);
 
 /** Compose a fixed, plain-text request from allowed intake gaps; never use model-written email copy. */
@@ -665,6 +665,7 @@ export function composeCustomerClarification({ projectId, subject, missingInform
     "locations": "Where does your team work? Please include offices, remote working and cloud hosting locations where known.",
     "source-backed client information": "Please share a short overview of your organization and any relevant documents you can provide.",
     "validated client brief": "Could you share your organization overview, the areas you want reviewed and your target timeline?",
+    "supporting security documentation or evidence": "To make the readiness assessment evidence-based, please attach any current security policies, risk assessment, asset or system inventory, access review, backup or restore test records, incident response process, or staff security training records that you already have. A short reply saying which of these are unavailable is enough; please do not create documents just for this request.",
   };
   const questions = [...new Set(missingInformation.map(item => questionText[item]))].map(item => `- ${item}`).join("\n");
   return {
