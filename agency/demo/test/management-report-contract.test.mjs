@@ -14,7 +14,7 @@ test("customer report requires a plain readiness conclusion and prioritized next
 });
 
 test("readiness reports accept customer-specific dates without hardcoded timelines", () => {
-  const report = "# ISO readiness report\\n\\n" + validSections() + conclusion.replace("June 2027", "July 2028") + recommendation + finding;
+  const report = "# ISO readiness report\n\n" + validSections() + conclusion.replace("June 2027", "July 2028") + recommendation + finding;
   assert.equal(validateManagementReport(report).valid, true);
 });
 
@@ -23,7 +23,7 @@ test("internal run status and employee details are rejected", () => {
   const result = validateManagementReport(report);
   assert.equal(result.valid, false);
   assert.ok(result.errors.some(error => /internal workflow/.test(error)));
-  const leakedEmployee = validateManagementReport("# Report\\n\\n" + validSections() + conclusion + recommendation + finding + "\\nInternal note: project-manager completed.");
+  const leakedEmployee = validateManagementReport("# Report\n\n" + validSections() + conclusion + recommendation + finding + "\nInternal note: project-manager completed.");
   assert.ok(leakedEmployee.errors.some(error => /internal workflow/.test(error)));
 });
 
