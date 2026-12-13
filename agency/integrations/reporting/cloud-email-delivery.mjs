@@ -231,7 +231,7 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFoll
       if (!config.enabled) return { outcome: "disabled" };
       if (typeof runId !== "string" || !/^[A-Za-z0-9._:-]{1,120}$/.test(runId)) fail("EMAIL_COUNCIL_NOTICE_INVALID");
       const clean = value => typeof value === "string"
-        ? value.replace(/[\\u0000-\\u001f\\u007f]/g, " ").replace(/\\s+/g, " ").trim().slice(0, 1200)
+        ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 1200)
         : "";
       const safeIssue = clean(issue), safeFix = clean(suggestedFix);
       if (!safeIssue || !safeFix) fail("EMAIL_COUNCIL_NOTICE_INVALID");
