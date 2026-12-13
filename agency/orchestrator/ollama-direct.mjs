@@ -174,7 +174,7 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
     boundedPath(projectRoot, output, false);
     fs.renameSync(candidate, target);
     candidate = null;
-    
+
     return { ok: true, executor: "ollama-direct", spawnSucceeded: false, exitCode: 0, code: null,
       stdoutBytes: 0, stderrBytes: 0, timedOut: false, durationMs: Date.now() - started,
       usage: usage ? { inputTokens: Number(usage.prompt_tokens) || 0, outputTokens: Number(usage.completion_tokens) || 0 } : null };
