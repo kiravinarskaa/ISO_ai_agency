@@ -981,7 +981,7 @@ export async function runDemo({
         throw Object.assign(new Error(conflict), {
           code: "INSTALL_MARKER_CONFLICT",
         });
-      
+
       // Fingerprint current inputs so old output is reused only for the same evidence state.
       record.dependencyFingerprint = inputState(
         projectRoot,
