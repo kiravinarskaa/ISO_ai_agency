@@ -803,6 +803,39 @@ async function processEmailIntake(sheets) {
 }
 
 let busy = false;
+async function processEmailWorkflowRetries(sheets) {
+  const rows = await readTasks(sheets);
+  const retries = rows.filter(task => task.executionMode === "email-intake-eight-agent-retry" && task.status === "Queued");
+  if (!retries.length) return;
+  const paths = emailPaths();
+  const settings = loadConfiguration(WORKSPACE_DIR);
+  settings.queueRoot = path.join(WORKER_STATE_DIR, "orchestrator-queue");
+  for (const retry of retries) {
+    try {
+      const parent = rows.find(task => task.taskId === retry.parentTaskId && task.projectId === retry.projectId);
+      if (!/^INTAKE-[a-f0-9]{24}$/.test(retry.projectId || "") || !parent ||
+          parent.status !== "Blocked" || parent.employeeId !== "client-manager" ||
+          parent.executionMode !== "email-intake-eight-agent") {
+        throw new Error("Retry source is no longer an eligible blocked Client Manager email task.");
+      }
+      const duplicate = rows.find(task => task.taskId !== retry.taskId && task.projectId === retry.projectId &&
+        ["Queued", "In Progress"].includes(task.status) &&
+        ["email-intake-eight-agent", "email-intake-eight-agent-retry"].includes(task.executionMode));
+      if (duplicate) throw new Error("Another email workflow task is already active for this project.");
+      const registry = loadClientRegistry(paths.registryPath);
+      const intake = registry.intakes.find(item => item.stagingProjectId === retry.projectId && item.taskId === parent.taskId);
+      if (!intake) throw new Error("The staged customer inquiry could not be matched to its blocked task.");
+      workerLog(`Explicit email workflow retry started; project ${retry.projectId}; task ${retry.taskId}.`);
+      await runEligibleEmailProject(sheets, settings, retry, retry.projectId, paths);
+    } catch (error) {
+      retry.status = "Blocked";
+      retry.blockerReason = sanitizeDiagnostic(error.message || "Email workflow retry failed.");
+      await updateTask(sheets, retry);
+      workerLog(`Email workflow retry blocked; project ${retry.projectId}; ${retry.blockerReason}`);
+    }
+  }
+}
+
 async function reconcileRecoveredDashboard(sheets) {
   const tasks = await readTasks(sheets);
   const parents = tasks.filter(task => task.executionMode === "email-intake-eight-agent" &&
@@ -972,6 +1005,7 @@ async function pollQueue(sheets) {
       await processJob(sheets, job);
     }
     await processEmailIntake(sheets);
+    await processEmailWorkflowRetries(sheets);
     await reconcileRecoveredDashboard(sheets);
     // Recover a validated report if the process exited between generation and enqueue.
     // Only requests with this policy's intake events are eligible, not old history.

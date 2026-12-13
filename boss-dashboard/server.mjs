@@ -53,6 +53,15 @@ const MAX_BODY_BYTES = 32_000;
 // An old ledger status is not proof that a worker process is still running.
 const PROGRESS_STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 const OPENJARVIS_PROPOSAL_TTL_MS = 10 * 60 * 1000;
+
+export function validateEmailWorkflowRetry(tasks, projectId, retryOfTaskId) {
+  if (!/^INTAKE-[a-f0-9]{24}$/.test(projectId || '') || !/^[0-9a-f-]{36}$/i.test(retryOfTaskId || '')) return 'Retry requires the exact staged intake project and blocked parent task ID.';
+  const parent = tasks.find(task => task.taskId === retryOfTaskId && task.projectId === projectId);
+  if (!parent || parent.status !== 'Blocked' || parent.employeeId !== 'client-manager' || parent.executionMode !== 'email-intake-eight-agent') return 'The referenced Client Manager email workflow is not blocked in this project.';
+  const active = tasks.find(task => task.projectId === projectId && ['Queued', 'In Progress'].includes(task.status) && ['email-intake-eight-agent', 'email-intake-eight-agent-retry'].includes(task.executionMode));
+  if (active) return 'This project already has an active email workflow task.';
+  return '';
+}
 const OPENJARVIS_PROPOSALS = new Map();
 const OPENJARVIS_ACTIVE_TURNS = new Map();
 
@@ -746,14 +755,22 @@ async function handleApi(request, response, url, services) {
       } else if (proposal.status === 'confirmed') {
         answer = `Assignment confirmed. ${proposal.title} is queued for ${proposal.employeeId}.`;
       } else {
-        const now = new Date().toISOString();
-        const task = { taskId: confirmation[1], timestamp: now, assignedBy: 'Boss via OpenJarvis team chat', employeeId: proposal.employeeId,
-          description: proposal.description, priority: proposal.priority, status: 'Queued', resultLink: '', completionTime: '',
-          title: proposal.title, deadline: proposal.deadline, blockerReason: '', updatedAt: now, executionMode: 'manual', parentTaskId: '', projectId: proposal.projectId };
-        await writeTask(task);
-        proposal.status = 'confirmed';
-        proposal.task = task;
-        answer = `Assignment confirmed. ${proposal.title} is queued for ${proposal.employeeId}.`;
+        const mode = proposal.executionMode || 'manual';
+        if (mode === 'email-intake-eight-agent-retry') {
+          const blocker = validateEmailWorkflowRetry(await services.loadTasks(), proposal.projectId, proposal.retryOfTaskId);
+          if (blocker) answer = `I couldn't queue the retry: ${blocker} Please check the project tasks and prepare a fresh proposal if it is still eligible.`;
+        }
+        if (!answer) {
+          const now = new Date().toISOString();
+          const isRetry = mode === 'email-intake-eight-agent-retry';
+          const task = { taskId: confirmation[1], timestamp: now, assignedBy: 'Boss via OpenJarvis team chat', employeeId: isRetry ? 'client-manager' : proposal.employeeId,
+            description: proposal.description, priority: proposal.priority, status: 'Queued', resultLink: '', completionTime: '',
+            title: proposal.title, deadline: proposal.deadline, blockerReason: '', updatedAt: now, executionMode: mode, parentTaskId: isRetry ? proposal.retryOfTaskId : '', projectId: proposal.projectId };
+          await writeTask(task);
+          proposal.status = 'confirmed';
+          proposal.task = task;
+          answer = isRetry ? `Retry queued for project ${proposal.projectId}. The worker will recheck the staged customer information, run the team and Council, and send a report only if it passes validation and delivery is enabled.` : `Assignment confirmed. ${proposal.title} is queued for ${proposal.employeeId}.`;
+        }
       }
       await saveChat(conversationId, 'Boss', employeeId, question);
       await saveChat(conversationId, employeeId || 'project-manager', employeeId, answer);
@@ -851,9 +868,17 @@ async function handleOpenJarvisInternal(request, response, url, services) {
     if (!/^[0-9a-f-]{36}$/i.test(body.conversationId || '') || !/^[0-9a-f-]{36}$/i.test(body.turnId || '') ||
       !title || title.length > 120 || !description || description.length > 1800 ||
       !EMPLOYEES.some(item => item.id === body.employeeId) || !PRIORITIES.includes(body.priority) ||
+      !['manual', 'email-intake-eight-agent-retry'].includes(body.executionMode || 'manual') ||
       (body.deadline && Number.isNaN(Date.parse(body.deadline))) || (projectId && !/^[A-Za-z0-9._:-]{1,120}$/.test(projectId))) {
       json(response, 400, { error: 'Task proposal fields are invalid.' });
       return;
+    }
+    const executionMode = body.executionMode || 'manual';
+    const retryOfTaskId = typeof body.retryOfTaskId === 'string' ? body.retryOfTaskId : '';
+    if (executionMode === 'email-intake-eight-agent-retry') {
+      if (body.employeeId !== 'client-manager' || !retryOfTaskId) { json(response, 400, { error: 'Email workflow retries must target the Client Manager and include the blocked parent task ID.' }); return; }
+      const blocker = validateEmailWorkflowRetry(await services.loadTasks(), projectId, retryOfTaskId);
+      if (blocker) { json(response, 409, { error: blocker }); return; }
     }
     const now = Date.now();
     for (const [id, item] of OPENJARVIS_PROPOSALS) if (item.expiresAt <= now) OPENJARVIS_PROPOSALS.delete(id);
@@ -869,8 +894,8 @@ async function handleOpenJarvisInternal(request, response, url, services) {
     }
     const proposalId = crypto.randomUUID();
     const proposal = { conversationId: body.conversationId, turnId: body.turnId, title, description, employeeId: body.employeeId,
-      priority: body.priority, deadline: body.deadline || '', projectId, expiresAt: now + OPENJARVIS_PROPOSAL_TTL_MS, status: 'pending' };
-    proposal.summary = { title, employeeId: proposal.employeeId, priority: proposal.priority, projectId };
+      priority: body.priority, deadline: body.deadline || '', projectId, executionMode, retryOfTaskId, expiresAt: now + OPENJARVIS_PROPOSAL_TTL_MS, status: 'pending' };
+    proposal.summary = { title, employeeId: proposal.employeeId, priority: proposal.priority, projectId, executionMode };
     OPENJARVIS_PROPOSALS.set(proposalId, proposal);
     json(response, 201, { proposalId, expiresAt: new Date(proposal.expiresAt).toISOString(), requiresConfirmation: true, task: proposal.summary });
     return;
