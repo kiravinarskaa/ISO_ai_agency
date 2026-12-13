@@ -740,7 +740,8 @@ test("stale installation marker blocks that routine", async () => {
 
 test("checked-in Project Manager receipt matches its installed employee files", () => {
   const employeeRoot = path.join(ROOT, "project-manager");
-  const employee = JSON.parse(fs.readFileSync(path.join(employeeRoot, "employee.json"), "utf8").replace(/^\\uFEFF/, ""));
+  const employeeText = fs.readFileSync(path.join(employeeRoot, "employee.json"), "utf8").replace(String.fromCharCode(0xfeff), "");
+  const employee = JSON.parse(employeeText);
   const result = inspectInstallation({
     workspaceRoot: ROOT,
     employeeRoot,
