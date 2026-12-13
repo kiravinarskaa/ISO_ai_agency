@@ -235,7 +235,9 @@ function validateMarkdown(file, workflow = null) {
     };
   // Read the artifact and look for each required section without case sensitivity.
   const text = fs.readFileSync(file, "utf8");
-  const missing = SECTION_MARKERS.filter(
+  // The customer report has its own stronger contract and does not need the internal artifact headings.
+  const requiredMarkers = workflow ? [] : SECTION_MARKERS;
+  const missing = requiredMarkers.filter(
     (marker) => !text.toLowerCase().includes(marker),
   );
   // Very short output or missing sections means the requested report is incomplete.
@@ -529,7 +531,7 @@ function previousReusable(projectRoot, entry, dependencyFingerprint, currentInpu
       const validation =
         entry.kind === "client-manager"
           ? validateClientBrief(projectRoot, path.basename(projectRoot))
-          : validateMarkdown(out);
+          : validateMarkdown(out, entry.employeeId === "project-manager" ? true : null);
       if (validation.valid) return { old, validation };
     } catch {
       /* Invalid history is never treated as a reusable result. */
@@ -981,35 +983,7 @@ export async function runDemo({
         entry.inputs,
         Boolean(entry.optionalInputs),
       ).fingerprint;
-      let workflow = null;
-      if (entry.employeeId === "project-manager") {
-        // The final report also depends on observed statuses from all earlier employees.
-        workflow = ROSTER.slice(0, -1)
-          .map((row) => statuses.get(row.employeeId))
-          .filter(Boolean)
-          .map((row) => ({
-            employeeId: row.employeeId,
-            routine: row.routine,
-            status: row.status,
-            validation: row.validation,
-            blocker: row.blocker || row.failure || null,
-          }));
-        // Include status changes in the fingerprint so a prior report cannot go stale silently.
-        record.dependencyFingerprint = crypto
-          .createHash("sha256")
-          .update(
-            `${record.dependencyFingerprint}\0${JSON.stringify(workflow)}`,
-          )
-          .digest("hex");
-        record.inputFiles.push({
-          path: `logs/demo-runs/${runId}/manifest.json`,
-          exists: true,
-          hash: crypto
-            .createHash("sha256")
-            .update(JSON.stringify(workflow))
-            .digest("hex"),
-        });
-      }
+      // Customer report reuse depends on its evidence inputs, never on internal worker statuses.
       // Reuse only when the previous output still validates against this dependency fingerprint.
       const reusable = previousReusable(
         projectRoot,
@@ -1058,17 +1032,15 @@ export async function runDemo({
         preflight ||
         ((s, e, root, proj) => restrictedPreflight(s, e, root, proj));
       await effectivePreflight(settings, entry, employeeRoot, projectRoot);
-      const promptWorkflow =
-        workflow ||
-        ROSTER.map((row) => statuses.get(row.employeeId))
-          .filter(Boolean)
-          .map((row) => ({
-            employeeId: row.employeeId,
-            routine: row.routine,
-            status: row.status,
-            validation: row.validation,
-            blocker: row.blocker || row.failure || null,
-          }));
+      const promptWorkflow = ROSTER.map((row) => statuses.get(row.employeeId))
+        .filter(Boolean)
+        .map((row) => ({
+          employeeId: row.employeeId,
+          routine: row.routine,
+          status: row.status,
+          validation: row.validation,
+          blocker: row.blocker || row.failure || null,
+        }));
       const prompt = buildAgentPrompt(
         entry,
         employeeRoot,
