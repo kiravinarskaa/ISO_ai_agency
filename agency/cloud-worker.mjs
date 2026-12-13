@@ -944,7 +944,7 @@ async function handleOpenJarvisWorker(request, response) {
         : error.code === "CLARIFICATION_SOURCE_UNVERIFIED" ? 409
         : error.code === "REQUEST_TOO_LARGE" ? 413
         : error.code === "REQUEST_JSON_INVALID" ? 400
-        : error.code === "CUSTOMER_CLARIFICATION" ? 400
+        : error.code === "CLARIFICATION_FIELDS_INVALID" ? 400
         : 500;
       sendWorkerJson(response, status, { error: status === 500 ? "Customer clarification could not be prepared." : error.message,
         code: /^[A-Z_]{3,60}$/.test(error.code || "") ? error.code : "CLARIFICATION_FAILED" });
