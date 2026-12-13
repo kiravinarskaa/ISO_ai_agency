@@ -219,8 +219,9 @@ for (const invalidPM of [false, true]) test(invalidPM
     const system = body.messages[0].content;
     const councilCall = system.includes("review-customer-report");
     const revisionCall = !councilCall && system.includes("Council feedback is an internal review");
-    const row = councilCall ? { employeeId: "council", routine: "review-customer-report" } : revisionCall ? ROSTER.at(-1) : ROSTER[seen.length];
-    if (!councilCall && !revisionCall) seen.push(row.employeeId);
+    const repairCall = body.messages.at(-1).content.includes("Draft to repair:");
+    const row = councilCall ? { employeeId: "council", routine: "review-customer-report" } : (revisionCall || repairCall) ? ROSTER.at(-1) : ROSTER[seen.length];
+    if (!councilCall && !revisionCall && !repairCall) seen.push(row.employeeId);
     assert.ok(system.includes(row.routine));
     assert.equal(body.tools, undefined);
     let content = row.employeeId === "client-manager" ? brief : row.employeeId === "project-manager" ? "# ISO/IEC 27001 readiness report\n" : VALID_MD;
