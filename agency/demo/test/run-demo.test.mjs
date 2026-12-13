@@ -1006,8 +1006,9 @@ test("unchanged specialist artifacts are reused by dependency hash on a safe rer
       preflight,
       guard,
     });
-    assert.deepEqual(thirdSeen.map(row => row.employeeId), ["project-manager"]);
-    assert.equal(third.manifest.agents.at(-1).status, "completed");
+    // Internal status changes no longer force a customer-report revision.
+    assert.deepEqual(thirdSeen.map(row => row.employeeId), []);
+    assert.equal(third.manifest.agents.at(-1).status, "reused-validated");
     assert.equal(third.manifest.agents.at(-1).reportRevision.status, "completed");
   } finally {
     f.cleanup();
