@@ -74,7 +74,7 @@ for (const [name, content, finish] of [
   assert.deepEqual(fs.readdirSync(path.dirname(f.target)), ["client-brief.json"]);
 });
 
-test("repairs an incomplete Project Manager report once using host validation feedback", async t => {
+test("repairs an incomplete Project Manager report with at most two bounded validation retries", async t => {
   const f = fixture(t);
   const output = "working/final-agency-report.md";
   const target = path.join(f.projectRoot, output);
@@ -90,6 +90,7 @@ test("repairs an incomplete Project Manager report once using host validation fe
   const validReport = "# Readiness assessment\n\n" + required.map(heading => `## ${heading}\nCustomer-facing, evidence-grounded content for this section.`).join("\n\n");
   f.invocation.directTask.output = output;
   f.invocation.directTask.repairValidationFailures = true;
+  f.invocation.directTask.maxValidationRepairs = 2;
   f.invocation.directTask.artifactInstructions = required.map(heading => `## ${heading}`).join("\n");
   f.invocation.directTask.validationIssues = validation => validation.errors || [];
   f.invocation.directTask.validateCandidate = file => {
@@ -104,13 +105,18 @@ test("repairs an incomplete Project Manager report once using host validation fe
     calls++;
     const body = JSON.parse(options.body);
     if (calls === 1) return reply("# Too short\nNo required sections.");
-    assert.equal(calls, 2);
     assert.match(body.messages.at(-1).content, /missing customer report section: Executive summary/);
     assert.match(body.messages.at(-1).content, /Draft to repair/);
+    if (calls === 2) {
+      assert.match(body.messages.at(-1).content, /Repair attempt 1 of 2/);
+      return reply("# Still incomplete\nNo required sections.");
+    }
+    assert.equal(calls, 3);
+    assert.match(body.messages.at(-1).content, /Repair attempt 2 of 2/);
     return reply(validReport);
   });
   assert.equal(result.ok, true);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   assert.match(fs.readFileSync(target, "utf8"), /## Executive summary/);
   assert.ok(!fs.readdirSync(path.dirname(target)).some(name => name.startsWith(".direct-candidate-")));
 });
