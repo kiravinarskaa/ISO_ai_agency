@@ -52,7 +52,7 @@ class OpenJarvisCustomerToolsTest(unittest.TestCase):
             ]
             result = subprocess.run(
                 [sys.executable, str(SERVER)],
-                input="\n".join(json.dumps(message) for message in messages) + "\\n",
+                input="\n".join(json.dumps(message) for message in messages) + "\n",
                 capture_output=True,
                 text=True,
                 timeout=5,
