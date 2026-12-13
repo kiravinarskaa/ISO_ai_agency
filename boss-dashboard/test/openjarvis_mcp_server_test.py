@@ -31,12 +31,15 @@ class OpenJarvisCustomerToolsTest(unittest.TestCase):
         self.assertIn("get_latest_customer_inquiry", tools)
         self.assertIn("send_customer_clarification", tools)
         schema = tools["send_customer_clarification"]["inputSchema"]
+        self.assertEqual(schema["properties"]["missing_information"]["maxItems"], 4)
         self.assertEqual(schema["properties"]["missing_information"]["items"]["enum"], [
-            "client objective", "objective", "proposed scope", "bounded scope",
-            "systems in scope", "systems", "operating locations", "locations",
-            "source-backed client information", "validated client brief",
+            "objective", "proposed scope", "systems in scope", "operating locations",
+            "source-backed client information",
         ])
-        self.assertIn("explicitly asks", tools["send_customer_clarification"]["description"])
+        description = tools["send_customer_clarification"]["description"]
+        self.assertIn("all", description)
+        self.assertIn("without asking again", description)
+        self.assertIn("high-level essentials", description)
 
 
 if __name__ == "__main__":
