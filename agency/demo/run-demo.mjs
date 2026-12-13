@@ -1209,7 +1209,7 @@ export async function runDemo({
         inputs: revisionState.items, output: pmEntry.output,
         artifactInstructions: managementOutputTemplate(),
         completeCandidate: null,
-        repairValidationFailures: entry.employeeId === "project-manager",
+        repairValidationFailures: pmEntry.employeeId === "project-manager",
         validationIssues: validation => validation.category === "MANAGEMENT_REPORT_INCOMPLETE" ? validation.errors : [],
         validateCandidate: candidate => validateMarkdown(candidate, promptWorkflow),
       };
