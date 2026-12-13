@@ -33,13 +33,13 @@ class OpenJarvisCustomerToolsTest(unittest.TestCase):
         schema = tools["send_customer_clarification"]["inputSchema"]
         self.assertEqual(schema["properties"]["missing_information"]["maxItems"], 4)
         self.assertEqual(schema["properties"]["missing_information"]["items"]["enum"], [
-            "objective", "proposed scope", "systems in scope", "operating locations",
-            "source-backed client information",
+            "objective", "proposed scope", "operating locations", "source-backed client information",
         ])
         description = tools["send_customer_clarification"]["description"]
         self.assertIn("all", description)
-        self.assertIn("without asking again", description)
-        self.assertIn("high-level essentials", description)
+        self.assertIn("without another question", description)
+        self.assertIn("too much", description)
+        self.assertIn("without another question", description)
 
 
 if __name__ == "__main__":
