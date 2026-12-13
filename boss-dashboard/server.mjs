@@ -54,7 +54,7 @@ const MAX_BODY_BYTES = 32_000;
 const PROGRESS_STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 const OPENJARVIS_PROPOSAL_TTL_MS = 10 * 60 * 1000;
 
-function validateEmailWorkflowRetry(tasks, projectId, retryOfTaskId) {
+export function validateEmailWorkflowRetry(tasks, projectId, retryOfTaskId) {
   if (!/^INTAKE-[a-f0-9]{24}$/.test(projectId || '') || !/^[0-9a-f-]{36}$/i.test(retryOfTaskId || '')) return 'Retry requires the exact staged intake project and blocked parent task ID.';
   const parent = tasks.find(task => task.taskId === retryOfTaskId && task.projectId === projectId);
   if (!parent || parent.status !== 'Blocked' || parent.employeeId !== 'client-manager' || parent.executionMode !== 'email-intake-eight-agent') return 'The referenced Client Manager email workflow is not blocked in this project.';
