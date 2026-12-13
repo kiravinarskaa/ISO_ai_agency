@@ -569,7 +569,7 @@ function buildAgentPrompt(
     `Exact source filenames: ${inputNames.join("; ") || "(none)"}. Read only files marked present.`,
     ...(entry.employeeId === "project-manager"
       ? [`Required output filename: ${output}. Create the customer-facing report using the exact headings in the report contract.`]
-      : [`Required output filename: ${output}. It must be Markdown with sections titled Established facts, Missing evidence, Assumptions, and Recommendations.`]),
+      : [`Required output filename: ${output}. It must be created as Markdown with sections titled Established facts, Missing evidence, Assumptions, and Recommendations.`]),
     ...(entry.employeeId === "project-manager" ? [] : [`Workflow status manifest (read-only): ${manifestPath}. Prior observed outcomes: ${JSON.stringify(priorStatuses)}.`]),
     ...(entry.employeeId === "project-manager"
       ? [
