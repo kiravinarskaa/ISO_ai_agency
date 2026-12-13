@@ -743,7 +743,7 @@ for (const employeeId of ["client-manager", "project-manager"]) {
     const row = ROSTER.find(item => item.employeeId === employeeId);
     const employeeRoot = path.join(ROOT, row.workspaceRoot);
     const employee = JSON.parse(
-      fs.readFileSync(path.join(employeeRoot, "employee.json"), "utf8").replace(/^\\uFEFF/, ""),
+      fs.readFileSync(path.join(employeeRoot, "employee.json"), "utf8").replace(/^\uFEFF/, ""),
     );
     const result = inspectInstallation({
       workspaceRoot: ROOT,
