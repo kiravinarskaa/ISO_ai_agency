@@ -826,8 +826,8 @@ async function processEmailWorkflowRetries(sheets) {
         ["email-intake-eight-agent", "email-intake-eight-agent-retry"].includes(task.executionMode));
       if (duplicate) throw new Error("Another email workflow task is already active for this project.");
       const registry = loadClientRegistry(paths.registryPath);
-      const intake = registry.intakes.find(item => item.stagingProjectId === retry.projectId && item.taskId === parent.taskId);
-      if (!intake) throw new Error("The staged customer inquiry could not be matched to its blocked task.");
+      const intake = registry.intakes.find(item => item.stagingProjectId === retry.projectId && item.taskId);
+      if (!intake) throw new Error("No staged customer inquiry was found for this project.");
       workerLog(`Explicit email workflow retry started; project ${retry.projectId}; task ${retry.taskId}.`);
       await runEligibleEmailProject(sheets, settings, retry, retry.projectId, paths, { allowClarification: false });
     } catch (error) {
