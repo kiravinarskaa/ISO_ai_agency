@@ -233,7 +233,7 @@ for (const invalidPM of [false, true]) test(invalidPM
         assert.match(system, /Customer report requirements/);
         assert.doesNotMatch(system, /Prior observed outcomes|Execution status table|Employee contributions/);
       }
-      if (invalidPM && !revisionCall) content = VALID_MD;
+      if (invalidPM && !revisionCall) content = "# Readiness report\\n\\n## Established facts\\n" + "Source-supported facts. ".repeat(35) + "\\n## Missing evidence\\nEvidence remains unverified.\\n\\n## Assumptions\\nNone beyond client statements.\\n\\n## Recommendations\\nPrioritize ISMS scope and risk assessment.\\n";
     }
     return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content } }], usage: { prompt_tokens: 100, completion_tokens: 50 } }));
   };
