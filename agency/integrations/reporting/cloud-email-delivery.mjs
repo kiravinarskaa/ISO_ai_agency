@@ -137,6 +137,21 @@ function encodedHeader(value) {
   return chunks.map(part => "=?UTF-8?B?" + Buffer.from(part).toString("base64") + "?=").join("\r\n ");
 }
 function encodedBody(data) { return Buffer.from(data).toString("base64").match(/.{1,76}/g)?.join("\r\n") || ""; }
+const AI_TEST_NOTICE_MARKER = "AI agent notice: This message was written by an AI agent.";
+function appendAiTestNotice(text) {
+  const body = String(text ?? "").trimEnd();
+  if (body.includes(AI_TEST_NOTICE_MARKER)) return body;
+  const feedbackUrl = process.env.FEEDBACK_FORM_URL;
+  const feedback = /^https:\/\/[^\s<>]+$/i.test(feedbackUrl || "")
+    ? feedbackUrl
+    : "reply to this email";
+  return `${body}\n\n---\n${AI_TEST_NOTICE_MARKER}
+This is a study project currently in testing, not an enterprise service. Please do not share personal, confidential, or sensitive information, or attach files containing it.
+If you’d like to support the project, you may participate in a test using fictional information and follow the instructions in this message. Otherwise, please ignore this message.
+Feedback and suggestions: ${feedback}
+Thanks for your attention :)`;
+}
+
 export function composeDelivery({ from, to, cc, subject, text, threadId, reference, attachment }) {
   from = address(from); to = address(to); if (cc) cc = address(cc);
   if (typeof subject !== "string" || /[\r\n\x00]/.test(subject)) fail("EMAIL_SUBJECT_INVALID");
@@ -147,7 +162,7 @@ export function composeDelivery({ from, to, cc, subject, text, threadId, referen
     ...(reference ? [`In-Reply-To: ${reference}`, `References: ${reference}`] : []),
     `Content-Type: multipart/mixed; boundary="${boundary}"`];
   const parts = [headers.join("\r\n"), "", `--${boundary}`,
-    'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", encodedBody(text)];
+    'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", encodedBody(appendAiTestNotice(text))];
   if (attachment) {
     if (!/^[A-Za-z0-9._-]+$/.test(attachment.name) || /[\r\n]/.test(attachment.type)) fail("EMAIL_ATTACHMENT_INVALID");
     parts.push(`--${boundary}`, `Content-Type: ${attachment.type}; name="${attachment.name}"`,
