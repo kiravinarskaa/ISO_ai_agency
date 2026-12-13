@@ -1601,6 +1601,21 @@ export async function publishAutomaticWorkflowReport(planId, api = null) {
 /** Build a plain-text status email only after the Sheets rows are confirmed. */
 // EMAIL DELIVERY
 // Build only the approved fixed-recipient message from a validated report.
+const AI_TEST_NOTICE_MARKER = "AI agent notice: This message was written by an AI agent.";
+function appendAiTestNotice(text) {
+  const body = String(text ?? "").trimEnd();
+  if (body.includes(AI_TEST_NOTICE_MARKER)) return body;
+  const feedbackUrl = process.env.FEEDBACK_FORM_URL;
+  const feedback = /^https:\/\/[^\s<>]+$/i.test(feedbackUrl || "")
+    ? feedbackUrl
+    : "reply to this email";
+  return `${body}\n\n---\n${AI_TEST_NOTICE_MARKER}
+This is a study project currently in testing, not an enterprise service. Please do not share personal, confidential, or sensitive information, or attach files containing it.
+If you’d like to support the project, you may participate in a test using fictional information and follow the instructions in this message. Otherwise, please ignore this message.
+Feedback and suggestions: ${feedback}
+Thanks for your attention :)`;
+}
+
 export function composeEmail(state) {
   // Prepare a compact status email only after all eight spreadsheet rows are confirmed.
   if (
@@ -1620,7 +1635,7 @@ export function composeEmail(state) {
   return {
     to: "csagencyai@gmail.com",
     subject: `Project ${state.projectId} run confirmation ${state.runId}`,
-    body: `FICTIONAL TEST ? readiness workflow completion.\nProject ${state.projectId}; run ${state.runId} is recorded.\n\nEmployee statuses:\n${statuses}\n\nTest results only. This is not an assessment, audit, certification, or compliance claim.`, 
+    body: appendAiTestNotice(`FICTIONAL TEST ? readiness workflow completion.\nProject ${state.projectId}; run ${state.runId} is recorded.\n\nEmployee statuses:\n${statuses}\n\nTest results only. This is not an assessment, audit, certification, or compliance claim.`), 
   };
 }
 /** Save and display the proposed email without sending it. */
