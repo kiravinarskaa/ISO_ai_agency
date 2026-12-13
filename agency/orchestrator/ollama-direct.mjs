@@ -147,23 +147,25 @@ export async function executeDirectOllama(settings, task, { invocation, fetchImp
     candidate = path.join(path.dirname(target), `.direct-candidate-${crypto.randomUUID()}${path.extname(target)}`);
     fs.writeFileSync(candidate, text + "\n", { flag: "wx", mode: 0o600 });
     let validation = spec.validateCandidate(candidate);
-    if (!validation.valid && spec.repairValidationFailures === true && !isJson) {
+    const repairLimit = Number.isSafeInteger(spec.maxValidationRepairs)
+      ? Math.max(0, Math.min(spec.maxValidationRepairs, 2))
+      : 1;
+    for (let attempt = 0; !validation.valid && spec.repairValidationFailures === true && !isJson && attempt < repairLimit; attempt += 1) {
       const issues = (spec.validationIssues?.(validation) || []).slice(0, 20);
-      if (issues.length) {
-        completion = await complete([
-          ...messages,
-          { role: "assistant", content: text },
-          { role: "user", content: `The complete draft failed these host validation checks: ${issues.join("; ")}. Rewrite the full artifact to satisfy every check. Preserve source-supported facts and limitations. Return only the corrected complete artifact.\n\nDraft to repair:\n${text.slice(0, 80_000)}` },
-        ]);
-        text = completion.content;
-        if (typeof spec.completeCandidate === "function") text = spec.completeCandidate(text);
-        usage = usage && completion.usage ? {
-          prompt_tokens: (Number(usage.prompt_tokens) || 0) + (Number(completion.usage.prompt_tokens) || 0),
-          completion_tokens: (Number(usage.completion_tokens) || 0) + (Number(completion.usage.completion_tokens) || 0),
-        } : completion.usage || usage;
-        fs.writeFileSync(candidate, text + "\n", { flag: "w", mode: 0o600 });
-        validation = spec.validateCandidate(candidate);
-      }
+      if (!issues.length) break;
+      completion = await complete([
+        ...messages,
+        { role: "assistant", content: text },
+        { role: "user", content: `Repair attempt ${attempt + 1} of ${repairLimit}. The complete draft failed these host validation checks: ${issues.join("; ")}. Rewrite the full artifact to satisfy every check. Preserve source-supported facts and limitations. Return only the corrected complete artifact.\n\nDraft to repair:\n${text.slice(0, 80_000)}` },
+      ]);
+      text = completion.content;
+      if (typeof spec.completeCandidate === "function") text = spec.completeCandidate(text);
+      usage = usage && completion.usage ? {
+        prompt_tokens: (Number(usage.prompt_tokens) || 0) + (Number(completion.usage.prompt_tokens) || 0),
+        completion_tokens: (Number(usage.completion_tokens) || 0) + (Number(completion.usage.completion_tokens) || 0),
+      } : completion.usage || usage;
+      fs.writeFileSync(candidate, text + "\n", { flag: "w", mode: 0o600 });
+      validation = spec.validateCandidate(candidate);
     }
     if (!validation.valid) {
       const issues = isJson ? safeBriefValidationIssues(validation) : (spec.validationIssues?.(validation) || []).slice(0, 20);
