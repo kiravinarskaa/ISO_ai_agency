@@ -80,6 +80,9 @@ test('Ask the team prefers the private OpenJarvis orchestrator and includes dyna
   assert.match(sent.messages[0].content, /at most four core fields/);
   assert.match(sent.messages[0].content, /treat that as approval to narrow and send the core request immediately/);
   assert.match(sent.messages[0].content, /do not ask another question or require confirmation/);
+  assert.match(sent.messages[0].content, /After a confirmed send, answer in two short plain-language sentences/);
+  assert.match(sent.messages[0].content, /the Project Manager will continue the report when the reply arrives, followed by Council review/);
+  assert.match(sent.messages[0].content, /If sending fails or is blocked, clearly say it was not sent/);
   assert.match(sent.messages[0].content, /Only stop if the Boss explicitly says not to send/);
   assert.match(sent.messages[0].content, /one short paragraph, usually one to three sentences/);
   assert.match(sent.messages[0].content, /prepare a proposal first, then say it is not queued/);
