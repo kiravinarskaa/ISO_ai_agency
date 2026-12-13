@@ -332,7 +332,7 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFoll
           if (ctx.messageId !== event.sourceMessageId || routing(ctx) !== event.routingHash) fail("EMAIL_RECIPIENT_CHANGED");
           if (!["boss-intake", "council-blocker"].includes(event.kind) && (ctx.source.senderAuthenticationVerified !== true ||
               ctx.source.deterministicClassification?.category === "suspicious_or_requires_review")) fail("EMAIL_CUSTOMER_REQUIRES_REVIEW");
-          if (event.kind !== "boss-intake" && !/^<[^<>\s\r\n]{1,250}>$/.test(ctx.source.rfcMessageId || "")) fail("EMAIL_REFERENCE_INVALID");
+          if (!["boss-intake", "council-blocker"].includes(event.kind) && !/^<[^<>\s\r\n]{1,250}>$/.test(ctx.source.rfcMessageId || "")) fail("EMAIL_REFERENCE_INVALID");
           transport ||= await transportFactory(config);
           const from = address(transport.from);
           if (ctx.recipient === from) fail("EMAIL_SELF_REPLY_BLOCKED");
