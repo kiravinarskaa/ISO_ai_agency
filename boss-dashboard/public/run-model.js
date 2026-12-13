@@ -22,20 +22,28 @@ export function groupRuns(tasks, archiveEvents = []) {
   const groups = new Map();
   for (const task of tasks) {
     const key = runKeyFor(task);
-    if (!groups.has(key)) groups.set(key, { key, projectId: task.projectId || "", tasks: [], updatedAt: "", label: "" });
+    if (!groups.has(key)) groups.set(key, { key, projectId: task.projectId || "", tasks: [], startedAt: "", updatedAt: "", label: "" });
     const run = groups.get(key);
     run.tasks.push(task);
     const date = task.updatedAt || task.completionTime || task.timestamp || "";
+    const started = task.timestamp || task.updatedAt || task.completionTime || "";
+    if (started && (!run.startedAt || started < run.startedAt)) run.startedAt = started;
     if (date > run.updatedAt) run.updatedAt = date;
     if (!run.label || task.taskId === task.parentTaskId || !task.parentTaskId)
       run.label = task.title || task.projectId || "Assigned task";
   }
   const runs = [...groups.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.key.localeCompare(b.key));
-  const latestProject = new Set();
+  // Use when each attempt was created to choose the current run. Recovery may
+  // update an older parent row after a newer retry has already completed.
+  const latestRunByProject = new Map();
+  for (const run of [...runs].sort((a, b) =>
+    b.startedAt.localeCompare(a.startedAt) || b.updatedAt.localeCompare(a.updatedAt) || a.key.localeCompare(b.key))) {
+    const project = run.projectId || run.key;
+    if (!latestRunByProject.has(project)) latestRunByProject.set(project, run.key);
+  }
   for (const run of runs) {
     const project = run.projectId || run.key;
-    const latest = !latestProject.has(project);
-    latestProject.add(project);
+    const latest = latestRunByProject.get(project) === run.key;
     run.pending = run.tasks.some(pendingWork);
     // Never hide active work, even if a worker changes status after archiving.
     run.archived = archive.get(run.key) === true && !run.pending;
