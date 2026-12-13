@@ -235,7 +235,9 @@ function validateMarkdown(file, workflow = null) {
     };
   // Read the artifact and look for each required section without case sensitivity.
   const text = fs.readFileSync(file, "utf8");
-  const missing = SECTION_MARKERS.filter(
+  // The customer report has its own stronger contract and does not need the internal artifact headings.
+  const requiredMarkers = workflow ? [] : SECTION_MARKERS;
+  const missing = requiredMarkers.filter(
     (marker) => !text.toLowerCase().includes(marker),
   );
   // Very short output or missing sections means the requested report is incomplete.
