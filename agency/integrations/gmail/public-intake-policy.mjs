@@ -163,7 +163,7 @@ function hasCustomerReply(projectRoot) {
   const folder = path.join(projectRoot, "client-input", "customer-replies");
   try {
     return fs.readdirSync(folder).some(name => {
-      if (!/^[a-f0-9]{64}\\.json$/.test(name)) return false;
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) return false;
       const target = path.join(folder, name);
       return !fs.lstatSync(target).isSymbolicLink() && fs.statSync(target).isFile();
     });
