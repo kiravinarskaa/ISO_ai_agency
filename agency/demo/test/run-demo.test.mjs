@@ -738,19 +738,22 @@ test("stale installation marker blocks that routine", async () => {
   }
 });
 
-test("checked-in Project Manager receipt hashes match its installed employee files", () => {
-  const employeeRoot = path.join(ROOT, "project-manager");
-  const marker = JSON.parse(
-    fs.readFileSync(path.join(employeeRoot, ".installed.json"), "utf8"),
-  );
-  for (const [relativePath, expectedHash] of Object.entries(marker.files)) {
-    assert.equal(
-      kitHash(path.join(employeeRoot, relativePath)),
-      expectedHash,
-      relativePath,
+for (const employeeId of ["client-manager", "project-manager"]) {
+  test(`checked-in ${employeeId} receipt verifies its preserved migration lineage`, () => {
+    const row = ROSTER.find(item => item.employeeId === employeeId);
+    const employeeRoot = path.join(ROOT, row.workspaceRoot);
+    const employee = JSON.parse(
+      fs.readFileSync(path.join(employeeRoot, "employee.json"), "utf8").replace(/^\\uFEFF/, ""),
     );
-  }
-});
+    const result = inspectInstallation({
+      workspaceRoot: ROOT,
+      employeeRoot,
+      employee,
+      entry: row,
+    });
+    assert.equal(result.valid, true, result.reason);
+  });
+}
 
 // Test goal: correct native receipt verifies and malformed employee identity is rejected. Assertions below define the exact expected result.
 test("correct native receipt verifies and malformed employee identity is rejected", () => {
