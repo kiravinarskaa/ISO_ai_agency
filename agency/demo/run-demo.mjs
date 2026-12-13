@@ -264,8 +264,13 @@ function validateCouncilReview(file) {
   const required = ["## Executive view", "## Critical issues", "## Feedback to Project Manager", "## Revision checklist"];
   const lines = text.split(/\r?\n/).map(line => line.trim().toLowerCase());
   const missing = required.filter(heading => !lines.includes(heading.toLowerCase()));
-  if (text.trim().length < 240 || missing.length)
-    return { valid: false, category: "COUNCIL_OUTPUT_INVALID", reason: "Council review is incomplete: " + (missing.join(", ") || "minimum review detail") + "." };
+  if (text.trim().length < 240 || missing.length) {
+    const errors = [
+      ...missing.map(heading => `missing required heading: ${heading}`),
+      ...(text.trim().length < 240 ? ["Council review must include specific, actionable feedback."] : []),
+    ];
+    return { valid: false, category: "COUNCIL_OUTPUT_INVALID", reason: "Council review is incomplete: " + (missing.join(", ") || "minimum review detail") + ".", errors };
+  }
   return { valid: true, category: null, reason: "Council review contains the required assessment and revision feedback." };
 }
 function validateClientBrief(projectRoot, projectId) {
@@ -1158,6 +1163,8 @@ export async function runDemo({
         projectRoot, employeeRoot: councilRoot, routine: COUNCIL_REVIEW.routine,
         inputs: review.inputFiles, output: COUNCIL_REVIEW.output,
         artifactInstructions: "Return only the complete Council review in Markdown with the exact headings in the task. Include the four evidence sections Established facts, Missing evidence, Assumptions, and Recommendations. Cite source artifact filenames and provide actionable feedback. Do not repeat confidential source content unnecessarily.",
+        repairValidationFailures: true,
+        validationIssues: validation => validation.errors || [],
         validateCandidate: candidate => validateCouncilReview(candidate),
       };
       const execute = executor || ((s, task, opts) => spawnCodex(s, task, opts));
