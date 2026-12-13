@@ -531,7 +531,7 @@ function previousReusable(projectRoot, entry, dependencyFingerprint, currentInpu
       const validation =
         entry.kind === "client-manager"
           ? validateClientBrief(projectRoot, path.basename(projectRoot))
-          : validateMarkdown(out);
+          : validateMarkdown(out, entry.employeeId === "project-manager" ? true : null);
       if (validation.valid) return { old, validation };
     } catch {
       /* Invalid history is never treated as a reusable result. */
