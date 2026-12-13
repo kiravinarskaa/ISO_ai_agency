@@ -25,7 +25,7 @@ test('existing send grant can be explicitly selected without granting arbitrary 
 
 test('clarifications ask readable questions without internal identifiers',()=>{
 const email=composeCustomerClarification({projectId:'INTAKE-private',subject:'Request',missingInformation:['systems in scope','operating locations']});
-assert.match(email.body,/Which applications/);
+assert.match(email.body,/Which services/);
 assert.match(email.body,/Where does your team work/);
 assert.doesNotMatch(email.body,/INTAKE-private|automated clarification|https?:/);
 });
