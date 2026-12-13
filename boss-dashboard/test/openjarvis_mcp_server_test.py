@@ -37,7 +37,7 @@ class OpenJarvisCustomerToolsTest(unittest.TestCase):
         ])
         description = tools["send_customer_clarification"]["description"]
         self.assertIn("all", description)
-        self.assertIn("without asking again", description)
+        self.assertIn("without another question", description)
         self.assertIn("too much", description)
         self.assertIn("without another question", description)
 
