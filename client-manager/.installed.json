@@ -6,24 +6,24 @@
   "standard": "1.5",
   "installed_on": "2026-10-29",
   "files": {
-    "employee.json": "2e9317fbcaf94e14",
-    "AGENTS.md": "6ceb3d2908639813",
-    "CONTRACT.md": "73456adb062964a9",
-    "ROLE.md": "d6afee8b4c9b5e43",
-    "SCHEDULE.md": "bf374109b424330c",
-    "work-profile.json": "f868d63880b4c42b",
-    "routines/client-intake/SKILL.md": "fc3f5824f7f6ff96",
-    "routines/client-input-review/SKILL.md": "fa1c7ec3457298ad",
-    "routines/client-clarification-draft/SKILL.md": "a36dd48c68b64685",
-    "routines/project-handoff/SKILL.md": "12f75c333c009629",
-    "routines/client-progress-update/SKILL.md": "d070ed2c457fbb07",
-    "routines/final-readiness-delivery/SKILL.md": "2e1f07c2a89a0ddd"
+    "employee.json": "9bb141b2fdd0c9f9",
+    "AGENTS.md": "f49a7a1c9cd29c97",
+    "CONTRACT.md": "1cea16747934f373",
+    "ROLE.md": "230417bda64b536e",
+    "SCHEDULE.md": "d67e48a1d9375063",
+    "work-profile.json": "1fa5227618f7034b",
+    "routines/client-intake/SKILL.md": "152a258c825dc66b",
+    "routines/client-input-review/SKILL.md": "df1e64daea508a76",
+    "routines/client-clarification-draft/SKILL.md": "f53e9e1a58d0bcab",
+    "routines/project-handoff/SKILL.md": "ab116cad3a13324f",
+    "routines/client-progress-update/SKILL.md": "cd53a37a8aab041b",
+    "routines/final-readiness-delivery/SKILL.md": "c2d700dcec34e978"
   },
   "pending": [],
   "migration": {
     "method": "local-deterministic-identity-migration-v1",
-    "migration_id": "local-iso-identity-v1-da48370a106b5be58c30d71a",
-    "migrated_at": "2026-11-04T18:52:01.226Z",
+    "migration_id": "local-iso-identity-v1-1db6b7752b9a369693f2c25f",
+    "migrated_at": "2026-12-13T14:53:53.032Z",
     "previous_identity": {
       "slug": "sales-employee",
       "name": "Sales Employee",
@@ -52,24 +52,35 @@
     },
     "verification": {
       "result": "verified",
-      "verified_at": "2026-11-04T18:52:01.226Z",
+      "verified_at": "2026-12-13T14:53:53.032Z",
       "algorithm": "SHA-256",
       "sha256": {
-        "employee.json": "2e9317fbcaf94e14aacf8cf5a818ec3c1619dedfcc6aaed1ba3c5c93365bc909",
-        "AGENTS.md": "6ceb3d29086398137bfdf63656a5aaf4e4ef8284d46a11eb888efd6a0fea6edf",
-        "CONTRACT.md": "73456adb062964a95f499b8d533d085094ff8962991e13f9d2cb506f141b55b0",
-        "ROLE.md": "d6afee8b4c9b5e437b0bf036c7af93a9ee0a76cf1beb95fbc259b681e213645f",
-        "SCHEDULE.md": "bf374109b424330c4befb0b867aebb71c61d909b922ea769d171b2c0657f2252",
-        "work-profile.json": "f868d63880b4c42b5a42090e673e36ef483f282d752953d95e22bbf2a3c2078a",
-        "routines/client-intake/SKILL.md": "fc3f5824f7f6ff96cfe32b89a6b5e7748a33f2f2c0c6c2ca8546f9c8a379c62c",
-        "routines/client-input-review/SKILL.md": "fa1c7ec3457298ad1890704bb7e2544c70652e7dd4c3362c791b011cc3fc73ba",
-        "routines/client-clarification-draft/SKILL.md": "a36dd48c68b646855409e0e848dbc55ba320c291f31589029a7b1da1d5a6963a",
-        "routines/project-handoff/SKILL.md": "12f75c333c009629e1dd7d7e92539cf0ffb59f9dc48a5bf0f50ec4d69172cac3",
-        "routines/client-progress-update/SKILL.md": "d070ed2c457fbb07a711e4a18138bc4b515b8c96a291acde013dd527515273ba",
-        "routines/final-readiness-delivery/SKILL.md": "2e1f07c2a89a0ddd8ca75cc5ec84504bdd5937ebbb4a6a220ef573a22db08800"
+        "employee.json": "9bb141b2fdd0c9f94a2425125170c4dbd0bfffeee60ad1c95d5b641a6604d945",
+        "AGENTS.md": "f49a7a1c9cd29c97845a1e52c6309aba4a3147db8b42b0f164ee2e0b8644473d",
+        "CONTRACT.md": "1cea16747934f373360405694c0120bee9d6bb2f96ddcb4e8eb6708314c73e43",
+        "ROLE.md": "230417bda64b536e1a4c8f7a97597f5ae549a2e596c2f5d1dbcec7badef6861d",
+        "SCHEDULE.md": "d67e48a1d9375063d0ecc404bc444e406462795e0015bad7c9ee2dcfb385f0fb",
+        "work-profile.json": "1fa5227618f7034baf7fc2a12212ca7fec97d8076c6d6b66c5d90d95723f2c55",
+        "routines/client-intake/SKILL.md": "152a258c825dc66b7c59373e9d7670466fad24a569a339f71d7a2df9ef7a4698",
+        "routines/client-input-review/SKILL.md": "df1e64daea508a76ba9d8e67e5b8cb03068f003d9f38874600fbafdafda0afca",
+        "routines/client-clarification-draft/SKILL.md": "f53e9e1a58d0bcabae1109291b13aa40117af1dd8dcab86468ca451375a154ac",
+        "routines/project-handoff/SKILL.md": "ab116cad3a13324fefd59e9ac03cee472726334eb8e113e88c3ded3596a5fcea",
+        "routines/client-progress-update/SKILL.md": "cd53a37a8aab041bfd7aa4bbd6788b671e545a3a7959ef38a887eeb0aee79fb6",
+        "routines/final-readiness-delivery/SKILL.md": "c2d700dcec34e97830531d95ac11a35ffdb5cc9830f2b67475a0ad1e3cbcb8fa"
       }
     },
-    "audit_record": "agency/demo/receipt-migrations/client-manager/local-iso-identity-v1-da48370a106b5be58c30d71a/migration.json",
-    "audit_record_sha256": "96363b1721c3a8f80f30e79a1e7795f69da2f45c32f619038f537883ba67f259"
+    "audit_record": "agency/demo/receipt-migrations/client-manager/local-iso-identity-v1-1db6b7752b9a369693f2c25f/migration.json",
+    "supersedes": {
+      "migration_id": "local-iso-identity-v1-da48370a106b5be58c30d71a",
+      "receipt": {
+        "path": "agency/demo/receipt-migrations/client-manager/local-iso-identity-v1-1db6b7752b9a369693f2c25f/superseded.installed.json",
+        "sha256": "e5986ef2bcfab0f0865649c3f2d42dd9d6addbec27c23ff6fa686b0881e6b1c2"
+      },
+      "audit_record": {
+        "path": "agency/demo/receipt-migrations/client-manager/local-iso-identity-v1-da48370a106b5be58c30d71a/migration.json",
+        "sha256": "96363b1721c3a8f80f30e79a1e7795f69da2f45c32f619038f537883ba67f259"
+      }
+    },
+    "audit_record_sha256": "d74bbd4e84074d167284c20bbd63af9e449983e09d9e648bd8ddbe11d9786322"
   }
 }
