@@ -92,7 +92,7 @@ test("repairs an incomplete Project Manager report with at most three bounded va
   f.invocation.directTask.repairValidationFailures = true;
   f.invocation.directTask.maxValidationRepairs = 3;
   f.invocation.directTask.artifactInstructions = required.map(heading => `## ${heading}`).join("\n");
-  f.invocation.directTask.validationIssues = validation => validation.errors || [];
+  f.invocation.directTask.validationIssues = validation => validation.errors ? [...validation.errors, 'state evidence limitations and assumptions', 'include actionable prioritized recommendations'] : [];
   f.invocation.directTask.validateCandidate = file => {
     const content = fs.readFileSync(file, "utf8");
     const missing = required.filter(heading => !content.includes(`## ${heading}`));
@@ -107,6 +107,8 @@ test("repairs an incomplete Project Manager report with at most three bounded va
     if (calls === 1) return reply("# Too short\nNo required sections.");
     assert.match(body.messages.at(-1).content, /missing customer report section: Executive summary/);
     assert.match(body.messages.at(-1).content, /Draft to repair/);
+    assert.match(body.messages.at(-1).content, /controls were not independently tested/);
+    assert.match(body.messages.at(-1).content, /risk-treatment plan/);
     if (calls === 2) {
       assert.match(body.messages.at(-1).content, /Repair attempt 1 of 3/);
       return reply("# Still incomplete\nNo required sections.");
