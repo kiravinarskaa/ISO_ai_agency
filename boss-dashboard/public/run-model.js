@@ -1,6 +1,11 @@
 // Shared with the server: archive visibility never changes execution status.
 export function runKeyFor(task) {
-  return task.runId ? `ledger:${task.runId}` : `task:${task.parentTaskId || task.taskId}`;
+  if (task.runId) return `ledger:${task.runId}`;
+  // A retry parent preserves the original intake ID for provenance, while its
+  // new stage rows point to the retry task ID. Group the parent with its retry stages.
+  if (task.employeeId === "client-manager" && task.executionMode === "email-intake-eight-agent-retry")
+    return `task:${task.taskId}`;
+  return `task:${task.parentTaskId || task.taskId}`;
 }
 
 export function pendingWork(task) {
