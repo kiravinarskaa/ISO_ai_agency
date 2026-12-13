@@ -1068,6 +1068,7 @@ export async function runDemo({
         artifactInstructions: entry.employeeId === "project-manager" ? managementOutputTemplate() : "",
         completeCandidate: null,
         repairValidationFailures: entry.employeeId === "project-manager",
+        maxValidationRepairs: entry.employeeId === "project-manager" ? 2 : 1,
         validationIssues: validation => validation.category === "MANAGEMENT_REPORT_INCOMPLETE" ? validation.errors : [],
         validateCandidate: candidate => validateMarkdown(candidate, entry.employeeId === "project-manager" ? promptWorkflow : null),
       };
@@ -1217,6 +1218,7 @@ export async function runDemo({
         artifactInstructions: managementOutputTemplate(),
         completeCandidate: null,
         repairValidationFailures: pmEntry.employeeId === "project-manager",
+        maxValidationRepairs: pmEntry.employeeId === "project-manager" ? 2 : 1,
         validationIssues: validation => validation.category === "MANAGEMENT_REPORT_INCOMPLETE" ? validation.errors : [],
         validateCandidate: candidate => validateMarkdown(candidate, promptWorkflow),
       };
