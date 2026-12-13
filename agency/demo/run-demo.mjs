@@ -324,9 +324,11 @@ export function runGuard(
   const effectiveTaskId = trigger !== "scheduled"
     ? taskId
     : entry.employeeId === "client-manager" ? "00000000-0000-4000-8000-000000000001" : null;
-  if (effectiveTrigger !== "scheduled") {
+  if (entry.employeeId === "client-manager" && effectiveTrigger !== "scheduled") {
     if (!effectiveTaskId)
       return { ok: false, reason: effectiveTrigger + " guard requires a stable task ID." };
+    // Only Client Manager's guard understands these flags. Specialist guards
+    // keep the legacy CLI; event-triggered work gets its schedule override below.
     args.push("--trigger", effectiveTrigger, "--task-id", effectiveTaskId);
   }
   const env = {
@@ -354,11 +356,14 @@ export function runGuard(
       reason: `Guard returned invalid JSON (exit ${result.status}).`,
     };
   }
-  if (verdict.verdict !== "run")
+  if (verdict.verdict !== "run") {
+    if (trigger === "event" && !["skipped-paused", "failed"].includes(verdict.verdict))
+      return { ok: true, verdict: "run", scheduleOverride: verdict.verdict, inspectedOnly: true, dryRun };
     return {
       ok: false,
       reason: `Guard verdict: ${verdict.verdict}${verdict.notes?.length ? ` (${verdict.notes.join("; ")})` : ""}.`,
     };
+  }
   return { ok: true, verdict: verdict.verdict, inspectedOnly: true, dryRun };
 }
 /** Build the Codex CLI invocation with the employee and one project as its scope. */
