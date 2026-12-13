@@ -221,7 +221,7 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFoll
       // Client Manager's validated brief is the current classification after
       // language-aware review and is also checked by evaluatePublicPreliminary.
       const brief = readJson(safeFile(ctx.projectRoot, "working/client-brief.json"));
-      if (brief?.intake_classification?.category !== "new_client_request")
+      if (!["new_client_request", "general_inquiry"].includes(brief?.intake_classification?.category))
         fail("EMAIL_CLARIFICATION_CLASSIFICATION_INVALID");
       const email = composeCustomerClarification({ projectId, subject: ctx.source.subject, missingInformation });
       const state = followupState();
@@ -274,13 +274,15 @@ export function createCloudEmailDelivery({ projectsRoot, stateRoot, customerFoll
         } catch { /* Missing/invalid outputs never become deliverable. */ }
       }
     },
-    async flush() {
+    async flush({ projectId = null, kinds = null } = {}) {
       if (!config.enabled) return [];
       const results = [];
       const priority = { "customer-receipt": 0, "boss-intake": 1, "customer-clarification": 2, "customer-report": 3 };
+      const allowedKinds = Array.isArray(kinds) ? new Set(kinds) : null;
       const queued = fs.readdirSync(root).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => {
         const file = safeFile(root, name); return { file, event: readJson(file) };
-      }).sort((a, b) => (priority[a.event.kind] ?? 9) - (priority[b.event.kind] ?? 9) || String(a.event.createdAt).localeCompare(String(b.event.createdAt)));
+      }).filter(({ event }) => (!projectId || event.projectId === projectId) && (!allowedKinds || allowedKinds.has(event.kind)))
+        .sort((a, b) => (priority[a.event.kind] ?? 9) - (priority[b.event.kind] ?? 9) || String(a.event.createdAt).localeCompare(String(b.event.createdAt)));
       for (const { file, event } of queued) {
         if (!["pending", "rejected"].includes(event.status) || event.attempts >= 3 || (event.retryAt || 0) > clock()) continue;
         if (event.schemaVersion !== 1 || !KINDS.includes(event.kind)) fail("EMAIL_STATE_INVALID");

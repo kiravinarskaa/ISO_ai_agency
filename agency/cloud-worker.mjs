@@ -38,6 +38,11 @@ import {
   reservePublicExecution,
   withPublicIntakeSlot,
 } from "./integrations/gmail/public-intake-policy.mjs";
+import {
+  latestCustomerInquiry,
+  customerInquiryView,
+  validateCustomerClarification,
+} from "./integrations/gmail/openjarvis-customer-tools.mjs";
 
 const AGENCY_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_DIR = path.dirname(AGENCY_DIR);
@@ -54,6 +59,7 @@ const REPORT_CELL_LIMIT = 45_000;
 const GMAIL_POLL_MS = Math.max(15_000, Number(process.env.GMAIL_POLL_MS || 60_000));
 let lastGmailPollAt = 0;
 let emailDelivery;
+let workerSheets = null;
 const EMAIL_STATUS_TAB = "Email Delivery";
 const EMAIL_STATUS_HEADERS = ["Project ID", "Customer receipt", "Boss intake notice", "Customer report (Boss CC)", "Updated At"];
 const emailStatusCache = new Map();
@@ -824,6 +830,133 @@ async function reconcileRecoveredDashboard(sheets) {
     }
   }
 }
+async function readOpenJarvisJson(request, limit = 16_000) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) throw Object.assign(new Error("Request is too large."), { code: "REQUEST_TOO_LARGE" });
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw Object.assign(new Error("Request JSON is invalid."), { code: "REQUEST_JSON_INVALID" }); }
+}
+
+function openJarvisWorkerAuthorized(request) {
+  const expected = Buffer.from(String(process.env.OPENJARVIS_TOOL_TOKEN || ""));
+  const match = String(request.headers.authorization || "").match(/^Bearer (.+)$/);
+  const supplied = Buffer.from(match?.[1] || "");
+  return expected.length > 0 && expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
+}
+
+function sendWorkerJson(response, status, body) {
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  response.end(JSON.stringify(body));
+}
+
+async function loadLatestCustomerInquiry(sheets) {
+  const task = latestCustomerInquiry(await readTasks(sheets));
+  if (!task) return null;
+  const projectRoot = path.resolve(PROJECTS_DIR, task.projectId);
+  const projectRootReal = await fs.realpath(projectRoot);
+  const projectsRootReal = await fs.realpath(PROJECTS_DIR);
+  if (!projectRootReal.startsWith(projectsRootReal + path.sep))
+    throw Object.assign(new Error("Customer project path is invalid."), { code: "INQUIRY_PATH_INVALID" });
+  const sourcePath = path.join(projectRootReal, "client-input", "gmail-intake.json");
+  const sourceStat = await fs.lstat(sourcePath);
+  if (!sourceStat.isFile() || sourceStat.isSymbolicLink())
+    throw Object.assign(new Error("Original email source is not a regular file."), { code: "INQUIRY_SOURCE_INVALID" });
+  const source = JSON.parse(await fs.readFile(sourcePath, "utf8"));
+  let followup = null;
+  try {
+    const state = JSON.parse(await fs.readFile(path.join(GMAIL_STATE_DIR, "customer-followups.json"), "utf8"));
+    followup = state.projects?.[task.projectId] || null;
+  } catch (error) { if (error.code !== "ENOENT") throw error; }
+  return { task, source, view: customerInquiryView(task, source, {
+    clarificationEnabled: emailDelivery?.customerClarificationEnabled === true,
+    followup,
+  }) };
+}
+
+async function handleOpenJarvisWorker(request, response) {
+  const url = new URL(request.url || "/", "http://localhost");
+  if (!url.pathname.startsWith("/internal/openjarvis/")) return false;
+  if (!openJarvisWorkerAuthorized(request)) {
+    sendWorkerJson(response, 401, { error: "Not authorized." });
+    return true;
+  }
+  if (!["GET", "POST"].includes(request.method || "")) {
+    sendWorkerJson(response, 405, { error: "Method not allowed." });
+    return true;
+  }
+  if (!workerSheets) {
+    sendWorkerJson(response, 503, { error: "Worker is not ready.", code: "WORKER_NOT_READY" });
+    return true;
+  }
+  if (url.pathname === "/internal/openjarvis/customer-inquiries/latest" && request.method === "GET") {
+    try {
+      const latest = await loadLatestCustomerInquiry(workerSheets);
+      sendWorkerJson(response, 200, latest ? { inquiry: latest.view } : { inquiry: null });
+    } catch (error) {
+      sendWorkerJson(response, 409, { error: error.message, code: error.code || "INQUIRY_UNAVAILABLE" });
+    }
+    return true;
+  }
+  if (url.pathname === "/internal/openjarvis/customer-inquiries/clarification" && request.method === "POST") {
+    if (busy) {
+      sendWorkerJson(response, 409, { error: "Worker is busy; retry after its current job.", code: "WORKER_BUSY" });
+      return true;
+    }
+    busy = true;
+    try {
+      const body = await readOpenJarvisJson(request);
+      const latest = await loadLatestCustomerInquiry(workerSheets);
+      if (!latest) {
+        sendWorkerJson(response, 404, { error: "No staged customer inquiry is available.", code: "INQUIRY_NOT_FOUND" });
+        return true;
+      }
+      validateCustomerClarification({
+        projectId: body.projectId,
+        latestProjectId: latest.task.projectId,
+        source: latest.source,
+        missingInformation: body.missingInformation,
+        clarificationEnabled: emailDelivery?.customerClarificationEnabled === true,
+      });
+      const queued = emailDelivery.queueClarification(body.projectId, body.missingInformation);
+      if (queued.outcome === "queued") {
+        const results = await emailDelivery.flush({ projectId: body.projectId, kinds: ["customer-clarification"] });
+        const result = results.find(item => item.kind === "customer-clarification");
+        const deliveryStatus = emailDelivery.status(body.projectId).states["customer-clarification"] || "queued";
+        workerLog(`OpenJarvis customer clarification for ${body.projectId}: ${deliveryStatus}.`);
+        sendWorkerJson(response, 200, {
+          projectId: body.projectId, outcome: deliveryStatus,
+          sentCount: emailDelivery.status(body.projectId).states["customer-clarification"] === "sent" ? queued.sequence : Math.max(0, (queued.sequence || 1) - 1),
+          code: result?.code || null,
+        });
+      } else {
+        sendWorkerJson(response, 200, { projectId: body.projectId, outcome: queued.outcome, sentCount: queued.sentCount || 0 });
+      }
+    } catch (error) {
+      const status = error.code === "INQUIRY_NOT_LATEST" ? 409
+        : error.code === "WORKER_BUSY" ? 409
+        : error.code === "CLARIFICATION_DISABLED" ? 409
+        : error.code === "CLARIFICATION_ATTACHMENT_REVIEW" ? 409
+        : error.code === "CLARIFICATION_SOURCE_UNVERIFIED" ? 409
+        : error.code === "REQUEST_TOO_LARGE" ? 413
+        : error.code === "REQUEST_JSON_INVALID" ? 400
+        : error.code === "CLARIFICATION_FIELDS_INVALID" ? 400
+        : 500;
+      sendWorkerJson(response, status, { error: status === 500 ? "Customer clarification could not be prepared." : error.message,
+        code: /^[A-Z_]{3,60}$/.test(error.code || "") ? error.code : "CLARIFICATION_FAILED" });
+    } finally {
+      busy = false;
+    }
+    return true;
+  }
+  sendWorkerJson(response, 404, { error: "OpenJarvis worker tool not found." });
+  return true;
+}
+
 async function pollQueue(sheets) {
   if (busy) return;
   busy = true;
@@ -851,10 +984,16 @@ async function pollQueue(sheets) {
   }
 }
 
-const server = http.createServer((request, response) => {
+const server = http.createServer(async (request, response) => {
   if (request.method === "GET" && request.url === "/health") {
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ ok: true, workerEnabled: process.env.AGENT_WORKER_ENABLED === "true" }));
+    return;
+  }
+  try {
+    if (await handleOpenJarvisWorker(request, response)) return;
+  } catch (error) {
+    sendWorkerJson(response, 500, { error: "Worker request failed.", code: error.code || "WORKER_REQUEST_FAILED" });
     return;
   }
   response.writeHead(404);
@@ -905,6 +1044,7 @@ server.listen(port, "0.0.0.0", async () => {
     await fs.mkdir(WORKER_STATE_DIR, { recursive: true });
     await fs.mkdir(GMAIL_STATE_DIR, { recursive: true });
     const sheets = await makeSheetsClient();
+    workerSheets = sheets;
     await ensureTab(sheets, TASK_TAB, TASK_HEADERS);
     await ensureOutputsTab(sheets);
     if (emailDelivery?.enabled) await ensureTab(sheets, EMAIL_STATUS_TAB, EMAIL_STATUS_HEADERS);
