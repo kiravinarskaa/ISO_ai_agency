@@ -319,8 +319,10 @@ async function createEmployeeRows(sheets, parent, projectId, executionMode = "sy
       .map((row) => [row.employeeId, row]),
   );
   // The original dashboard row becomes the Client Manager's visible work row.
-  parent.executionMode = executionMode;
-  parent.parentTaskId = parent.taskId;
+  const isEmailRetry = parent.executionMode === "email-intake-eight-agent-retry";
+  const originalParentTaskId = parent.parentTaskId;
+  parent.executionMode = isEmailRetry ? "email-intake-eight-agent-retry" : executionMode;
+  parent.parentTaskId = isEmailRetry ? originalParentTaskId : parent.taskId;
   parent.projectId = projectId;
   parent.employeeId = ROSTER[0].employeeId;
   stages.set(ROSTER[0].employeeId, parent);
