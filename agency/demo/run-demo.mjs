@@ -122,7 +122,7 @@ export const ROSTER = [
     employeeId: "project-manager",
     workspaceRoot: "project-manager",
     routine: "coordinate-readiness-project",
-    role: "Verify outputs and compile the final report from verified artifacts and observed outcomes.",
+    role: "Assess readiness from the specialist evidence and prepare the customer-facing conclusion and recommendations.",
     inputs: [
       "working/isms-readiness-plan.md",
       "working/evidence-register.md",
@@ -567,7 +567,9 @@ function buildAgentPrompt(
     `Selected project root (use this exact root): ${projectRoot}`,
     `Read the routine instructions at ${skill}, the employee's AGENTS.md, CONTRACT.md, ROLE.md, SCHEDULE.md and matching work-profile entry. Execute the routine and produce the required file; do not merely describe what should be done.`,
     `Exact source filenames: ${inputNames.join("; ") || "(none)"}. Read only files marked present.`,
-    `Required output filename: ${output}. It must be created as Markdown with sections titled Established facts, Missing evidence, Assumptions, and Recommendations.`,
+    ...(entry.employeeId === "project-manager"
+      ? [`Required output filename: ${output}. Create the customer-facing report using the exact headings in the report contract.`]
+      : [`Required output filename: ${output}. It must be Markdown with sections titled Established facts, Missing evidence, Assumptions, and Recommendations.`]),
     ...(entry.employeeId === "project-manager" ? [] : [`Workflow status manifest (read-only): ${manifestPath}. Prior observed outcomes: ${JSON.stringify(priorStatuses)}.`]),
     ...(entry.employeeId === "project-manager"
       ? [
