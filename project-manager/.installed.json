@@ -6,12 +6,12 @@
   "standard": "1.5",
   "installed_on": "2026-10-29",
   "files": {
-    "employee.json": "cb4a0ea332aed2d8",
-    "AGENTS.md": "1bd09e8d1e43798c",
-    "CONTRACT.md": "29b57964c67cd39b",
-    "ROLE.md": "e77ffedeeecefe03",
-    "SCHEDULE.md": "6026e6f68e400d0a",
-    "work-profile.json": "3434898c66faa3bc",
+    "employee.json": "1ab8703128827fff",
+    "AGENTS.md": "316dd2d5c8e6e3ee",
+    "CONTRACT.md": "6e156ed35072277f",
+    "ROLE.md": "9148fee3922f16a6",
+    "SCHEDULE.md": "8266973b834118bc",
+    "work-profile.json": "de3ff0756cb60828",
     "routines/coordinate-readiness-project/SKILL.md": "1e1103a3c36d56fc"
   },
   "pending": [],
