@@ -200,6 +200,8 @@ for (const invalidPM of [false, true]) test(invalidPM
   fs.rmSync(briefFile);
   for (const row of ROSTER)
     fs.writeFileSync(path.join(f.workspace, row.workspaceRoot, "WORK-CYCLE.md"), "Host manages run state.");
+  fs.cpSync(path.join(ROOT, "council"), path.join(f.workspace, "council"), { recursive: true });
+  fs.writeFileSync(path.join(f.workspace, "council/WORK-CYCLE.md"), "Host manages the Council review stage.");
   const vars = { AGENT_EXECUTOR: "ollama-direct", CODEX_PROVIDER: "ollama", OLLAMA_BASE_URL: "https://ollama.com/v1", OLLAMA_API_KEY: "mock-key", CODEX_MODEL: "gpt-oss:120b" };
   const previous = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
   const originalFetch = globalThis.fetch;
@@ -210,23 +212,29 @@ for (const invalidPM of [false, true]) test(invalidPM
     for (const [key, value] of Object.entries(previous)) value === undefined ? delete process.env[key] : process.env[key] = value;
     f.cleanup();
   });
+  let pmRevisionCall = false;
   globalThis.fetch = async (url, options) => {
     assert.equal(url, "https://ollama.com/v1/chat/completions");
     const body = JSON.parse(options.body);
     const system = body.messages[0].content;
-    const row = ROSTER[seen.length];
-    seen.push(row.employeeId);
+    const councilCall = system.includes("review-customer-report");
+    const revisionCall = !councilCall && system.includes("Council feedback is an internal review");
+    const repairCall = body.messages.at(-1).content.includes("Draft to repair:");
+    const row = councilCall ? { employeeId: "council", routine: "review-customer-report" } : (revisionCall || repairCall) ? ROSTER.at(-1) : ROSTER[seen.length];
+    if (!councilCall && !revisionCall && !repairCall) seen.push(row.employeeId);
     assert.ok(system.includes(row.routine));
     assert.equal(body.tools, undefined);
-    let content = row.employeeId === "client-manager" ? brief : VALID_MD;
+    let content = row.employeeId === "client-manager" ? brief : row.employeeId === "project-manager" ? "# ISO/IEC 27001 readiness report\n" : VALID_MD;
+    if (councilCall) content = `# Council review\n\n## Executive view\nThe report is grounded in the supplied project materials.\n\n## Critical issues\nNo unsupported claims found. The scope limitations remain clear.\n\n## Feedback to Project Manager\nKeep limitations visible and preserve citations to the underlying source artifacts.\n\n## Revision checklist\n- Preserve source references and caveats.\n- Keep assumptions separate from verified facts.\n\n## Established facts\nThe report includes evidence supported statements.\n\n## Missing evidence\nNo additional evidence was supplied for this test.\n\n## Assumptions\nNo facts are assumed beyond the provided synthetic test data.\n\n## Recommendations\nKeep evidence limitations visible to the customer.\n`;
     if (row.employeeId === "project-manager") {
-      content += "\n" + ['Executive summary','Scope and evidence basis','Findings and business impact','Work completed and remediation status','Remediation roadmap','Metrics and limitations','Employee contributions'].map(title => '## '+title+'\nTest source supported summary.').join('\n') + '\nNo material issues can be established from the supplied evidence.\n';
-      const outcomes = JSON.parse(system.match(/Prior observed outcomes: (\[[^\n]+\])/)[1]);
-      // Model omits IDs/statuses: the host must add the observed snapshot.
-      assert.equal(outcomes.length, 7);
-      assert.match(body.messages[1].content, /working\/evidence-register.md/);
-      assert.match(system, /Required report layout follows/);
-      if (invalidPM) content = VALID_MD;
+      if (revisionCall) pmRevisionCall = true;
+      content += "\n" + ['Executive summary','Readiness conclusion','Scope and evidence reviewed','Key gaps and business impact','Prioritized recommendations','Suggested next steps','Limitations and assumptions'].map(title => '## '+title+'\nTest source-supported customer summary.').join('\n') + '\nThe client is not yet ready for certification based on the supplied evidence; target timeline is June 2027.\n1. Establish and approve the ISMS scope and risk assessment.\n### Gap 1 Formal ISMS not established\nEvidence and confidence: Client-reported fact in the intake.\nGap: No formal ISMS is in place.\nBusiness impact: Security risks may not be consistently managed.\nRecommended action: Establish the ISMS.\nPriority: High.\nSuggested owner: Management proposal.\nSuggested target: Before June 2027.\n';
+      if (!revisionCall) {
+        assert.match(body.messages[1].content, /working\/evidence-register.md/);
+        assert.match(system, /Customer report requirements/);
+        assert.doesNotMatch(system, /Prior observed outcomes|Execution status table|Employee contributions/);
+      }
+      if (invalidPM && !revisionCall) content = ["# Readiness report", "", "## Established facts", "Source-supported facts. ".repeat(35), "", "## Missing evidence", "Evidence remains unverified.", "", "## Assumptions", "None beyond client statements.", "", "## Recommendations", "Prioritize ISMS scope and risk assessment."].join("\n");
     }
     return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content } }], usage: { prompt_tokens: 100, completion_tokens: 50 } }));
   };
@@ -237,17 +245,43 @@ for (const invalidPM of [false, true]) test(invalidPM
     assert.notEqual(result.manifest.finalStatus, "completed");
     const manager = result.manifest.agents.at(-1);
     assert.equal(manager.validation.category, "MANAGEMENT_REPORT_INCOMPLETE");
-    assert.match(manager.validation.reason, /missing management section: Executive summary/);
+    assert.match(manager.validation.reason, /missing customer report section: Executive summary/);
     assert.ok(!manager.validation.reason.includes("absent or unsafe"));
     assert.equal(fs.existsSync(path.join(f.project, "working/final-agency-report.md")), false);
     return;
   }
-  assert.equal(result.manifest.finalStatus, "completed");
+  assert.equal(result.manifest.finalStatus, "completed", JSON.stringify({ council: result.manifest.councilReview, statuses: result.manifest.agents.map(row => [row.employeeId, row.status, row.failure, row.validation]) }));
   assert.ok(result.manifest.agents.every(row => row.validation.valid));
   assert.ok(fs.existsSync(path.join(f.project, "working/final-agency-report.docx")));
   const report = fs.readFileSync(path.join(f.project, "working/final-agency-report.md"), "utf8");
-  for (const row of ROSTER.slice(0, -1)) assert.ok(report.includes(`| ${row.employeeId} |`));
-  assert.match(report, /Host-recorded snapshot/);
+  assert.doesNotMatch(report, /^## (?:Execution status|Employee contributions|Metrics and limitations)$/im);
+  assert.doesNotMatch(report, /Host-recorded snapshot|\| (?:client-manager|isms-readiness-planner|council) \|/i);
+  assert.match(report, /not yet ready for certification/i);
+  assert.match(report, /Prioritized recommendations/);
+});
+
+
+test("event-triggered run passes its stable task ID through every employee guard", async () => {
+  const f = fixture();
+  const seen = [];
+  try {
+    await runDemo({
+      workspaceRoot: f.workspace,
+      projectId: "TEST-001",
+      dryRun: true,
+      trigger: "event",
+      taskId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      guard: async (_root, entry, _project, options) => {
+        seen.push({ employeeId: entry.employeeId, ...options });
+        return { ok: true, verdict: "run" };
+      },
+    });
+    assert.ok(seen.length > 0);
+    assert.ok(seen.every(row => row.trigger === "event"));
+    assert.ok(seen.every(row => row.taskId === "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"));
+  } finally {
+    f.cleanup();
+  }
 });
 
 // Test goal: guard arguments match each employee CLI and subprocess failures remain denials.
@@ -294,6 +328,39 @@ test("guard invocation uses supported employee arguments and preserves failures"
     assert.notEqual(projectRootIndex, -1);
     assert.equal(captured.args[projectRootIndex + 1], projectRoot);
 
+    const eventTaskId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const eventAllowed = runGuard(
+      employeeRoot,
+      otherEmployee,
+      projectRoot,
+      { dryRun: false, trigger: "event", taskId: eventTaskId },
+      successfulSpawn,
+    );
+    assert.equal(eventAllowed.ok, true);
+    const triggerIndex = captured.args.indexOf("--trigger");
+    assert.equal(triggerIndex, -1, "specialist guards do not accept event CLI flags");
+    assert.equal(eventAllowed.ok, true);
+
+    const eventScheduleSkip = runGuard(
+      employeeRoot,
+      otherEmployee,
+      projectRoot,
+      { dryRun: false, trigger: "event", taskId: eventTaskId },
+      () => ({ status: 10, stdout: JSON.stringify({ verdict: "skipped-out-of-window", notes: ["weekday policy"] }), stderr: "" }),
+    );
+    assert.equal(eventScheduleSkip.ok, true);
+    assert.equal(eventScheduleSkip.scheduleOverride, "skipped-out-of-window");
+
+    const eventPause = runGuard(
+      employeeRoot,
+      otherEmployee,
+      projectRoot,
+      { dryRun: false, trigger: "event", taskId: eventTaskId },
+      () => ({ status: 10, stdout: '{"verdict":"skipped-paused"}', stderr: "" }),
+    );
+    assert.equal(eventPause.ok, false, "event trigger must still honor PAUSED");
+
+
     const failed = runGuard(
       employeeRoot,
       clientManager,
@@ -328,35 +395,30 @@ function writingExecutor(
   { failAt = null, invalidAt = null, seen = [] } = {},
 ) {
   return async (_settings, _task, { invocation }) => {
-    const employeeId = ROSTER.find((row) =>
-      invocation.cwd.endsWith(row.employeeId),
-    ).employeeId;
-    seen.push({ employeeId, args: invocation.args, prompt: invocation.prompt, env: invocation.env });
+    const isCouncil = invocation.cwd.endsWith("council");
+    const employee = isCouncil ? null : ROSTER.find((row) => invocation.cwd.endsWith(row.employeeId));
+    const employeeId = isCouncil ? "council" : employee?.employeeId;
+    const isRevision = employeeId === "project-manager" && invocation.prompt.includes("Council feedback is an internal review");
+    if (!isCouncil && !isRevision && !seen.some((row) => row.employeeId === employeeId))
+      seen.push({ employeeId, args: invocation.args, prompt: invocation.prompt, env: invocation.env });
     if (failAt === employeeId)
       return { ok: false, exitCode: 7, error: "mock failure" };
     const match =
       invocation.prompt.match(
-        /Required output filename: ([^\n]+?)\. It must be created/,
+        /Required output filename: ([^\n]+?)(?:\. It must be created|\. Create the customer-facing report)/,
       ) || invocation.prompt.match(/Required output: ([^\n]+)/);
     const relative = match?.[1];
-    if (relative && !relative.endsWith(".json")) {
+    if (isCouncil) {
+      fs.writeFileSync(path.join(f.project, "working/council-review.md"), "# Council review\n\n## Executive view\nEvidence coverage is acceptable.\n\n## Critical issues\nNo unsupported claims identified.\n\n## Feedback to Project Manager\nRetain explicit evidence limitations.\n\n## Revision checklist\n- Keep source references and limitations visible.\n");
+    } else if (relative && !relative.endsWith(".json")) {
       const dest = path.isAbsolute(relative)
         ? relative
         : path.join(f.project, relative);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      let content = invalidAt === employeeId ? "# incomplete\n" : VALID_MD;
+      let content = invalidAt === employeeId ? "# incomplete\n" : employeeId === "project-manager" ? "# ISO/IEC 27001 readiness report\n" : VALID_MD;
       if (employeeId === "project-manager") {
-        content += "\n" + ['Executive summary','Scope and evidence basis','Findings and business impact','Work completed and remediation status','Remediation roadmap','Metrics and limitations','Employee contributions'].map(title => '## '+title+'\nTest source supported summary.').join('\n') + '\nNo material issues can be established from the supplied evidence.\n';
-        const raw = invocation.prompt.match(
-          /Prior observed outcomes: (\[[^\n]+\])/,
-        );
-        const rows = raw ? JSON.parse(raw[1]) : [];
-        content +=
-          "\n## Execution status\n" +
-          rows
-            .map((row) => `| ${row.employeeId} | ${row.status} |`)
-            .join("\n") +
-          "\n";
+        content += "\n" + ['Executive summary','Readiness conclusion','Scope and evidence reviewed','Key gaps and business impact','Prioritized recommendations','Suggested next steps','Limitations and assumptions'].map(title => '## '+title+'\nTest source-supported customer summary.').join('\n') + '\nThe client is not yet ready for certification based on the supplied evidence; target timeline is June 2027.\n1. Establish and approve the ISMS scope and risk assessment.\n### Gap 1 Formal ISMS not established\nEvidence and confidence: Client-reported fact in the intake.\nGap: No formal ISMS is in place.\nBusiness impact: Security risks may not be consistently managed.\nRecommended action: Establish the ISMS.\nPriority: High.\nSuggested owner: Management proposal.\nSuggested target: Before June 2027.\n';
+
       }
       fs.writeFileSync(dest, content);
     }
@@ -629,13 +691,9 @@ test("project isolation rejects traversal and agent prompt names explicit projec
       guard,
     });
     assert.ok(seen.every((row) => row.prompt.includes(f.project)));
-    assert.ok(
-      seen.every((row) =>
-        row.prompt.includes(
-          "Established facts, Missing evidence, Assumptions, and Recommendations",
-        ),
-      ),
-    );
+    assert.ok(seen.every((row) => row.employeeId === "project-manager"
+      ? row.prompt.includes("customer-facing report using the exact headings")
+      : row.prompt.includes("Established facts, Missing evidence, Assumptions, and Recommendations")));
   } finally {
     f.cleanup();
   }
@@ -680,6 +738,23 @@ test("stale installation marker blocks that routine", async () => {
     f.cleanup();
   }
 });
+
+for (const employeeId of ["client-manager", "project-manager"]) {
+  test(`checked-in ${employeeId} receipt verifies its preserved migration lineage`, () => {
+    const row = ROSTER.find(item => item.employeeId === employeeId);
+    const employeeRoot = path.join(ROOT, row.workspaceRoot);
+    const employee = JSON.parse(
+      fs.readFileSync(path.join(employeeRoot, "employee.json"), "utf8").replace(/^\uFEFF/, ""),
+    );
+    const result = inspectInstallation({
+      workspaceRoot: ROOT,
+      employeeRoot,
+      employee,
+      entry: row,
+    });
+    assert.equal(result.valid, true, result.reason);
+  });
+}
 
 // Test goal: correct native receipt verifies and malformed employee identity is rejected. Assertions below define the exact expected result.
 test("correct native receipt verifies and malformed employee identity is rejected", () => {
@@ -949,8 +1024,10 @@ test("unchanged specialist artifacts are reused by dependency hash on a safe rer
       preflight,
       guard,
     });
-    assert.equal(thirdSeen.length, 0);
+    // Internal status changes no longer force a customer-report revision.
+    assert.deepEqual(thirdSeen.map(row => row.employeeId), []);
     assert.equal(third.manifest.agents.at(-1).status, "reused-validated");
+    assert.equal(third.manifest.agents.at(-1).reportRevision.status, "completed");
   } finally {
     f.cleanup();
   }

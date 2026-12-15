@@ -157,6 +157,38 @@ function hasGroundedSourceFact(projectRoot, brief) {
   });
 }
 
+// Any customer reply satisfies the one-time evidence clarification, even when the customer
+// confirms that records are unavailable. The report must then proceed with that limitation.
+function hasCustomerReply(projectRoot) {
+  const folder = path.join(projectRoot, "client-input", "customer-replies");
+  try {
+    return fs.readdirSync(folder).some(name => {
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) return false;
+      const target = path.join(folder, name);
+      return !fs.lstatSync(target).isSymbolicLink() && fs.statSync(target).isFile();
+    });
+  } catch { return false; }
+}
+
+// Supporting material means a client-provided file beyond the intake email/profile.
+// Never follow symlinks, and do not count saved email replies as assessment evidence.
+function hasSupportingEvidence(projectRoot) {
+  const root = path.join(projectRoot, "client-input");
+  const visit = folder => {
+    let entries;
+    try { entries = fs.readdirSync(folder, { withFileTypes: true }); } catch { return false; }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (entry.name === "customer-replies") continue;
+        if (visit(path.join(folder, entry.name))) return true;
+      } else if (entry.isFile() && !["gmail-intake.json", "company-profile.md"].includes(entry.name)) return true;
+    }
+    return false;
+  };
+  return visit(root);
+}
+
 // Collect required information in one place so the main decision reads like a checklist.
 function findMissingIntakeInformation(record, brief, projectRoot) {
   const missing = [];
@@ -191,7 +223,22 @@ function findMissingIntakeInformation(record, brief, projectRoot) {
   if (!hasGroundedSourceFact(projectRoot, brief))
     missing.push("client-provided source facts");
 
-  return missing;
+  // A scope-complete email is not an evidence-based readiness assessment.
+  // Ask once for any available evidence, then proceed after the customer replies.
+  if (!hasSupportingEvidence(projectRoot) && !hasCustomerReply(projectRoot))
+    missing.push("supporting security documentation or evidence");
+
+  // The stored intake record and the live brief check can describe the same
+  // gap with different labels. Canonicalize those aliases before reporting a
+  // count so one missing scope field is not presented as two missing items.
+  const aliases = new Map([
+    ["bounded scope", "proposed scope"],
+    ["objective", "client objective"],
+    ["systems", "systems in scope"],
+    ["locations", "operating locations"],
+    ["client-provided source facts", "source-backed client information"],
+  ]);
+  return [...new Set(missing.map((item) => aliases.get(item) || item))];
 }
 
 /** Decide whether an intake can enter the unverified preliminary workflow. */

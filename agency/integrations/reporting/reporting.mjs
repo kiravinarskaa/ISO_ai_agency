@@ -645,31 +645,32 @@ export async function sendCustomerNotification({ projectId, kind, manifestPath }
 const CLARIFICATION_LABELS = new Set([
   "client objective", "proposed scope", "systems in scope", "operating locations",
   "source-backed client information", "validated client brief", "objective", "bounded scope",
-  "systems", "locations",
+  "systems", "locations", "supporting security documentation or evidence",
 ]);
 
 /** Compose a fixed, plain-text request from allowed intake gaps; never use model-written email copy. */
 export function composeCustomerClarification({ projectId, subject, missingInformation }) {
   if (!safeId(projectId) || typeof subject !== "string" || /[\r\n]/.test(subject) ||
-      !Array.isArray(missingInformation) || !missingInformation.length || missingInformation.length > 8 ||
+      !Array.isArray(missingInformation) || !missingInformation.length || missingInformation.length > 4 ||
       missingInformation.some((item) => typeof item !== "string" || !CLARIFICATION_LABELS.has(item)))
     fail("CUSTOMER_CLARIFICATION", "Clarification request contains invalid or unapproved fields.");
   const questionText = {
     "client objective": "What would you like the review to help you achieve, and do you have a target date?",
     "objective": "What would you like the review to help you achieve, and do you have a target date?",
-    "proposed scope": "Which services, teams and business activities should the review cover?",
+    "proposed scope": "Which services, teams, business activities and key IT systems should the review cover? A short, high-level list is enough.",
     "bounded scope": "Which services, teams and business activities should the review cover?",
-    "systems in scope": "Which applications, IT services and devices should we include? A short list is enough to get started.",
+    "systems in scope": "Which services, teams, business activities and key IT systems should the review cover? A short, high-level list is enough.",
     "systems": "Which applications, IT services and devices should we include? A short list is enough to get started.",
     "operating locations": "Where does your team work? Please include offices, remote working and cloud hosting locations where known.",
     "locations": "Where does your team work? Please include offices, remote working and cloud hosting locations where known.",
     "source-backed client information": "Please share a short overview of your organization and any relevant documents you can provide.",
     "validated client brief": "Could you share your organization overview, the areas you want reviewed and your target timeline?",
+    "supporting security documentation or evidence": "To make the readiness assessment evidence-based, please attach any current security policies, risk assessment, asset or system inventory, access review, backup or restore test records, incident response process, or staff security training records that you already have. A short reply saying which of these are unavailable is enough; please do not create documents just for this request.",
   };
   const questions = [...new Set(missingInformation.map(item => questionText[item]))].map(item => `- ${item}`).join("\n");
   return {
     subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
-    body: `Hello,\n\nThank you for your request. We need a little more information before we can begin the review:\n\n${questions}\n\nYou can reply directly to this email. Please leave out passwords, access keys and sensitive personal information.\n\nKind regards,\nThe Readiness Team`,
+    body: `Hello,\n\nThank you for your request. We need a little more information before we can begin the review:\n\n${questions}\n\nYou can reply directly to this email with your answers, or attach supporting PDF, Word (.docx), text, Markdown or CSV documents. We will use readable document text as unverified client-provided evidence. Scanned PDFs may need a text-based copy.\n\nPlease do not send passwords, access keys or sensitive personal information.\n\nKind regards,\nThe Readiness Team`,
   };
 }
 
@@ -720,7 +721,7 @@ export async function sendCustomerClarification({ projectId, missingInformation,
   if (String(profile?.data?.emailAddress || "").toLowerCase() !== policy.senderAddress)
     fail("CUSTOMER_SENDER_MISMATCH", "Configured customer sender does not match the existing Gmail intake mailbox.");
   const safeHeader = (value) => String(value || "").replace(/[\r\n]/g, " ");
-  const rawMessage = `From: ${policy.senderAddress}\r\nTo: ${recipient}\r\nSubject: ${safeHeader(email.subject)}\r\nIn-Reply-To: ${rfcMessageId}\r\nReferences: ${rfcMessageId}\r\nAuto-Submitted: auto-generated\r\nContent-Type: text/plain; charset=UTF-8\r\nMIME-Version: 1.0\r\n\r\n${email.body}`;
+  const rawMessage = `From: ${policy.senderAddress}\r\nTo: ${recipient}\r\nSubject: ${safeHeader(email.subject)}\r\nIn-Reply-To: ${rfcMessageId}\r\nReferences: ${rfcMessageId}\r\nAuto-Submitted: auto-generated\r\nContent-Type: text/plain; charset=UTF-8\r\nMIME-Version: 1.0\r\n\r\n${appendAiTestNotice(email.body)}`;
   const raw = Buffer.from(rawMessage, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   const next = { ...prior, status: "attempting", awaitingResponse: true,
     lastAttemptAt: new Date().toISOString(), policyId: policy.policyId, notificationKind };
@@ -1601,6 +1602,21 @@ export async function publishAutomaticWorkflowReport(planId, api = null) {
 /** Build a plain-text status email only after the Sheets rows are confirmed. */
 // EMAIL DELIVERY
 // Build only the approved fixed-recipient message from a validated report.
+const AI_TEST_NOTICE_MARKER = "AI agent notice: This message was written by an AI agent.";
+function appendAiTestNotice(text) {
+  const body = String(text ?? "").trimEnd();
+  if (body.includes(AI_TEST_NOTICE_MARKER)) return body;
+  const feedbackUrl = process.env.FEEDBACK_FORM_URL || "https://forms.gle/juKXy7zn6JKguoEf8";
+  const feedback = /^https:\/\/[^\s<>]+$/i.test(feedbackUrl || "")
+    ? feedbackUrl
+    : "https://forms.gle/juKXy7zn6JKguoEf8";
+  return `${body}\n\n---\n${AI_TEST_NOTICE_MARKER}
+This is a study project currently in testing, not an enterprise service. Please do not share personal, confidential, or sensitive information, or attach files containing it.
+If you’d like to support the project, you may participate in a test using fictional information and follow the instructions in this message. Otherwise, please ignore this message.
+Feedback and suggestions: ${feedback}
+Thanks for your attention :)`;
+}
+
 export function composeEmail(state) {
   // Prepare a compact status email only after all eight spreadsheet rows are confirmed.
   if (
@@ -1620,7 +1636,7 @@ export function composeEmail(state) {
   return {
     to: "csagencyai@gmail.com",
     subject: `Project ${state.projectId} run confirmation ${state.runId}`,
-    body: `FICTIONAL TEST ? readiness workflow completion.\nProject ${state.projectId}; run ${state.runId} is recorded.\n\nEmployee statuses:\n${statuses}\n\nTest results only. This is not an assessment, audit, certification, or compliance claim.`, 
+    body: appendAiTestNotice(`FICTIONAL TEST ? readiness workflow completion.\nProject ${state.projectId}; run ${state.runId} is recorded.\n\nEmployee statuses:\n${statuses}\n\nTest results only. This is not an assessment, audit, certification, or compliance claim.`), 
   };
 }
 /** Save and display the proposed email without sending it. */

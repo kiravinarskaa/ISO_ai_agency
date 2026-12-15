@@ -74,6 +74,59 @@ for (const [name, content, finish] of [
   assert.deepEqual(fs.readdirSync(path.dirname(f.target)), ["client-brief.json"]);
 });
 
+test("repairs an incomplete Project Manager report with at most three bounded validation retries", async t => {
+  const f = fixture(t);
+  const output = "working/final-agency-report.md";
+  const target = path.join(f.projectRoot, output);
+  const required = [
+    "Executive summary",
+    "Readiness conclusion",
+    "Scope and evidence reviewed",
+    "Key gaps and business impact",
+    "Prioritized recommendations",
+    "Suggested next steps",
+    "Limitations and assumptions",
+  ];
+  const validReport = "# Readiness assessment\n\n" + required.map(heading => `## ${heading}\nCustomer-facing, evidence-grounded content for this section.`).join("\n\n");
+  f.invocation.directTask.output = output;
+  f.invocation.directTask.repairValidationFailures = true;
+  f.invocation.directTask.maxValidationRepairs = 3;
+  f.invocation.directTask.artifactInstructions = required.map(heading => `## ${heading}`).join("\n");
+  f.invocation.directTask.validationIssues = validation => validation.errors ? [...validation.errors, 'state evidence limitations and assumptions', 'include actionable prioritized recommendations'] : [];
+  f.invocation.directTask.validateCandidate = file => {
+    const content = fs.readFileSync(file, "utf8");
+    const missing = required.filter(heading => !content.includes(`## ${heading}`));
+    return missing.length
+      ? { valid: false, category: "MANAGEMENT_REPORT_INCOMPLETE", errors: missing.map(heading => `missing customer report section: ${heading}`) }
+      : { valid: true };
+  };
+  let calls = 0;
+  const result = await f.execute(async (_url, options) => {
+    calls++;
+    const body = JSON.parse(options.body);
+    if (calls === 1) return reply("# Too short\nNo required sections.");
+    assert.match(body.messages.at(-1).content, /missing customer report section: Executive summary/);
+    assert.match(body.messages.at(-1).content, /Draft to repair/);
+    assert.match(body.messages.at(-1).content, /controls were not independently tested/);
+    assert.match(body.messages.at(-1).content, /risk-treatment plan/);
+    if (calls === 2) {
+      assert.match(body.messages.at(-1).content, /Repair attempt 1 of 3/);
+      return reply("# Still incomplete\nNo required sections.");
+    }
+    if (calls === 3) {
+      assert.match(body.messages.at(-1).content, /Repair attempt 2 of 3/);
+      return reply("# Still incomplete again\nNo required sections.");
+    }
+    assert.equal(calls, 4);
+    assert.match(body.messages.at(-1).content, /Repair attempt 3 of 3/);
+    return reply(validReport);
+  });
+  assert.equal(result.ok, true);
+  assert.equal(calls, 4);
+  assert.match(fs.readFileSync(target, "utf8"), /## Executive summary/);
+  assert.ok(!fs.readdirSync(path.dirname(target)).some(name => name.startsWith(".direct-candidate-")));
+});
+
 test("billing failures do not expose provider error bodies or retry automatically", async t => {
   const f = fixture(t);
   let calls = 0;

@@ -1,0 +1,8 @@
+{
+  "routines": {
+    "review-customer-report": {
+      "description": "Review the Project Manager customer report and return evidence-grounded revision feedback.",
+      "schedule": "on-demand"
+    }
+  }
+}

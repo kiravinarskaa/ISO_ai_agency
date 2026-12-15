@@ -13,7 +13,7 @@ import http from "node:http";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { google } from "googleapis";
-import { runDemo, ROSTER } from "./demo/run-demo.mjs";
+import { runDemo, ROSTER, COUNCIL_REVIEW } from "./demo/run-demo.mjs";
 import { sanitizeDiagnostic } from "./orchestrator/orchestrator.mjs";
 import { usesDirectOllama } from "./orchestrator/ollama-direct.mjs";
 import { emailDeliveryConfig, createCloudEmailDelivery, prepareValidatedReport } from "./integrations/reporting/cloud-email-delivery.mjs";
@@ -38,6 +38,11 @@ import {
   reservePublicExecution,
   withPublicIntakeSlot,
 } from "./integrations/gmail/public-intake-policy.mjs";
+import {
+  latestCustomerInquiry,
+  customerInquiryView,
+  validateCustomerClarification,
+} from "./integrations/gmail/openjarvis-customer-tools.mjs";
 
 const AGENCY_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_DIR = path.dirname(AGENCY_DIR);
@@ -54,8 +59,10 @@ const REPORT_CELL_LIMIT = 45_000;
 const GMAIL_POLL_MS = Math.max(15_000, Number(process.env.GMAIL_POLL_MS || 60_000));
 let lastGmailPollAt = 0;
 let emailDelivery;
+let workerSheets = null;
 const EMAIL_STATUS_TAB = "Email Delivery";
-const EMAIL_STATUS_HEADERS = ["Project ID", "Customer receipt", "Boss intake notice", "Customer report (Boss CC)", "Updated At"];
+const EMAIL_STATUS_HEADERS = ["Project ID", "Customer receipt", "Boss intake notice", "Customer report (Boss CC)", "Updated At", "Council blocker alert"];
+const COUNCIL_ACTIVITY_HEADERS = ["Project ID", "Parent Task ID", "Timestamp", "Phase", "Status", "Reviewer", "Model Count", "Outcome Code", "Input Report SHA-256", "Revised Report SHA-256"];
 const emailStatusCache = new Map();
 
 async function flushEmailDelivery() {
@@ -68,13 +75,13 @@ async function recordEmailDelivery(sheets, projectId) {
   if (!emailDelivery?.enabled) return;
   try {
   const status = emailDelivery.status(projectId);
-  const values = [projectId, status.states["customer-receipt"] || "not queued", status.states["boss-intake"] || "not queued", status.states["customer-report"] || "not queued"];
+  const values = [projectId, status.states["customer-receipt"] || "not queued", status.states["boss-intake"] || "not queued", status.states["customer-report"] || "not queued", status.states["council-blocker"] || "not queued"];
   if (!Object.keys(status.states).length || emailStatusCache.get(projectId) === JSON.stringify(values)) return;
-  const existing = await sheets.spreadsheets.values.get({ spreadsheetId: spreadsheetId(), range: quotedTab(EMAIL_STATUS_TAB) + "!A2:E" });
+  const existing = await sheets.spreadsheets.values.get({ spreadsheetId: spreadsheetId(), range: quotedTab(EMAIL_STATUS_TAB) + "!A2:F" });
   const index = (existing.data.values || []).findIndex(row => row[0] === projectId);
-  const requestBody = { values: [[...values, new Date().toISOString()]] };
-  if (index >= 0) await sheets.spreadsheets.values.update({ spreadsheetId: spreadsheetId(), range: quotedTab(EMAIL_STATUS_TAB) + `!A${index + 2}:E${index + 2}`, valueInputOption: "RAW", requestBody });
-  else await sheets.spreadsheets.values.append({ spreadsheetId: spreadsheetId(), range: quotedTab(EMAIL_STATUS_TAB) + "!A:E", valueInputOption: "RAW", insertDataOption: "INSERT_ROWS", requestBody });
+  const requestBody = { values: [[...values.slice(0, 4), new Date().toISOString(), values[4]]] };
+  if (index >= 0) await sheets.spreadsheets.values.update({ spreadsheetId: spreadsheetId(), range: quotedTab(EMAIL_STATUS_TAB) + `!A${index + 2}:F${index + 2}`, valueInputOption: "RAW", requestBody });
+  else await sheets.spreadsheets.values.append({ spreadsheetId: spreadsheetId(), range: quotedTab(EMAIL_STATUS_TAB) + "!A:F", valueInputOption: "RAW", insertDataOption: "INSERT_ROWS", requestBody });
   // Record delivery separately: assessment status and original blocker remain intact.
   emailStatusCache.set(projectId, JSON.stringify(values));
   } catch {
@@ -94,10 +101,23 @@ const OUTPUT_HEADERS = [
   "Parent Task ID", "Project ID", "Updated At", "Run Status", "Final Report (Markdown)",
 ];
 
-const EMPLOYEE_NAMES = new Map(ROSTER.map((employee) => [
+const EMPLOYEE_NAMES = new Map([...ROSTER, COUNCIL_REVIEW].map((employee) => [
   employee.employeeId,
-  employee.employeeId.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+  employee.employeeId === "council" ? "Council" :
+    employee.employeeId.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
 ]));
+
+function formatStopFeedback(feedback) {
+  if (!feedback || typeof feedback !== "object") return "The workflow stopped before a customer report was ready. Open the blocked stage and rerun after fixing its issue.";
+  const parts = [
+    "Workflow stopped at " + String(feedback.stage || "unknown stage") + ".",
+    String(feedback.issue || "A required stage did not complete."),
+    String(feedback.explanation || ""),
+    "Suggested fix: " + String(feedback.suggestedFix || "Open the blocked stage details and rerun after fixing the issue."),
+  ];
+  if (feedback.councilFeedbackPath) parts.push("Internal Council notes: " + feedback.councilFeedbackPath + ".");
+  return sanitizeDiagnostic(parts.filter(Boolean).join(" "));
+}
 
 function spreadsheetId() {
   const value = process.env.GOOGLE_SPREADSHEET_ID?.trim();
@@ -300,8 +320,10 @@ async function createEmployeeRows(sheets, parent, projectId, executionMode = "sy
       .map((row) => [row.employeeId, row]),
   );
   // The original dashboard row becomes the Client Manager's visible work row.
-  parent.executionMode = executionMode;
-  parent.parentTaskId = parent.taskId;
+  const isEmailRetry = parent.executionMode === "email-intake-eight-agent-retry";
+  const originalParentTaskId = parent.parentTaskId;
+  parent.executionMode = isEmailRetry ? "email-intake-eight-agent-retry" : executionMode;
+  parent.parentTaskId = isEmailRetry ? originalParentTaskId : parent.taskId;
   parent.projectId = projectId;
   parent.employeeId = ROSTER[0].employeeId;
   stages.set(ROSTER[0].employeeId, parent);
@@ -330,6 +352,29 @@ async function createEmployeeRows(sheets, parent, projectId, executionMode = "sy
       projectId,
     });
     stages.set(employee.employeeId, task);
+  }
+  if (!stages.has(COUNCIL_REVIEW.employeeId)) {
+    const now = new Date().toISOString();
+    const task = await appendTask(sheets, {
+      rowNumber: 0,
+      taskId: crypto.randomUUID(),
+      timestamp: now,
+      assignedBy: "Cloud worker",
+      employeeId: COUNCIL_REVIEW.employeeId,
+      description: "Independent report review followed by Project Manager revision in " + parent.taskId,
+      priority: parent.priority,
+      status: "Queued",
+      resultLink: "",
+      completionTime: "",
+      title: parent.title + " - Council review",
+      deadline: parent.deadline,
+      blockerReason: "",
+      updatedAt: now,
+      executionMode: executionMode + "-council-stage",
+      parentTaskId: parent.taskId,
+      projectId,
+    });
+    stages.set(COUNCIL_REVIEW.employeeId, task);
   }
   return stages;
 }
@@ -385,6 +430,62 @@ async function saveFinalReport(sheets, task, projectId, manifestPath) {
   return true;
 }
 
+async function saveWorkflowStopFeedback(sheets, task, projectId, manifestPath, manifest) {
+  const feedback = manifest.stopFeedback;
+  if (!feedback) return false;
+  const lines = [
+    "# Workflow stopped — no customer report was sent",
+    "",
+    "Stage: " + feedback.stage,
+    "Issue: " + feedback.issue,
+    "Explanation: " + feedback.explanation,
+    "Suggested fix: " + feedback.suggestedFix,
+    "",
+    "This is internal workflow feedback, not a customer report.",
+  ];
+  const reviewPath = path.join(PROJECTS_DIR, projectId, "working", "council-review.md");
+  try {
+    const info = await fs.lstat(reviewPath);
+    if (info.isFile() && !info.isSymbolicLink()) {
+      const notes = await fs.readFile(reviewPath, "utf8");
+      const hash = crypto.createHash("sha256").update(notes).digest("hex");
+      if (hash === manifest.councilReview?.outputHash)
+        lines.push("", "## Council feedback for the Project Manager (internal)", "", notes);
+    }
+  } catch {
+    // Runs that stop before Council still return the stage explanation and fix.
+  }
+  let report = lines.join("\n");
+  if (report.length > REPORT_CELL_LIMIT)
+    report = report.slice(0, REPORT_CELL_LIMIT - 60) + "\n\n[Internal feedback shortened to fit in one Google Sheets cell.]";
+  const summary = JSON.stringify({ projectId, manifestPath, finalStatus: "incomplete", label: "BLOCKED — internal feedback; no customer report", stopFeedback: feedback });
+  const response = await sheets.spreadsheets.values.get({
+    spreadsheetId: spreadsheetId(),
+    range: quotedTab(OUTPUT_TAB) + "!A2:E",
+  });
+  const values = response.data.values || [];
+  const index = values.findIndex(row => row[0] === task.taskId);
+  const row = [[task.taskId, projectId, new Date().toISOString(), summary, report]];
+  if (index >= 0) {
+    const rowNumber = index + 2;
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: spreadsheetId(),
+      range: quotedTab(OUTPUT_TAB) + "!A" + rowNumber + ":E" + rowNumber,
+      valueInputOption: "RAW",
+      requestBody: { values: row },
+    });
+  } else {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: spreadsheetId(),
+      range: quotedTab(OUTPUT_TAB) + "!A:E",
+      valueInputOption: "RAW",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: row },
+    });
+  }
+  return true;
+}
+
 async function blockQueuedStages(sheets, stages, reason) {
   for (const task of stages.values()) {
     if (task.status !== "Queued") continue;
@@ -409,6 +510,8 @@ async function processJob(sheets, job) {
     const result = await runDemo({
       workspaceRoot: WORKSPACE_DIR,
       projectId,
+      trigger: "event",
+      taskId: job.taskId,
       onProgress: async (progress) => {
         const task = stages.get(progress.employeeId);
         if (!task) return;
@@ -434,8 +537,15 @@ async function processJob(sheets, job) {
       await updateTask(sheets, projectManager);
     }
     if (result.manifest.finalStatus !== "completed") {
-      await blockQueuedStages(sheets, stages,
-        "The full workflow ended " + result.manifest.finalStatus + ". Review agent stage rows and the project files.");
+      const message = formatStopFeedback(result.manifest.stopFeedback);
+      let feedbackSaved = false;
+      try { feedbackSaved = await saveWorkflowStopFeedback(sheets, job, projectId, result.manifestPath, result.manifest); }
+      catch { workerLog("Internal workflow feedback could not be saved to Run Outputs; the blocked task still contains the suggested fix."); }
+      await blockQueuedStages(sheets, stages, message);
+      job.status = "Blocked";
+      job.blockerReason = message;
+      job.resultLink = feedbackSaved ? "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(spreadsheetId()) + "/edit" : "";
+      await updateTask(sheets, job);
     }
     console.log("Synthetic eight-agent job finished:", job.taskId, result.manifest.finalStatus);
   } catch (error) {
@@ -495,6 +605,35 @@ async function ensureEmailTaskRow(sheets, queuedTask) {
   });
 }
 
+async function appendCouncilActivity(sheets, stages, progress) {
+  if (!progress.phase || !["council-review", "project-manager-revision"].includes(progress.phase)) return;
+  const task = stages.get(progress.employeeId);
+  const reviewer = progress.phase === "council-review" ? "Council" : "Project Manager";
+  const row = [
+    progress.projectId || task?.projectId || "",
+    task?.parentTaskId || "",
+    new Date().toISOString(),
+    progress.phase,
+    progress.status || "",
+    reviewer,
+    "",
+    progress.reasonCode || progress.failureCode || (progress.valid === true ? "validated" : ""),
+    progress.inputReportSha256 || "",
+    progress.revisedReportSha256 || "",
+  ];
+  try {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: spreadsheetId(),
+      range: quotedTab("Council Activity") + "!A:J",
+      valueInputOption: "RAW",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: [row] },
+    });
+  } catch {
+    workerLog("Council Activity could not be written to Google Sheets; workflow status remains in Task Ledger.");
+  }
+}
+
 async function updateEmailProgress(sheets, stages, progress) {
   const task = stages.get(progress.employeeId);
   if (!task) return;
@@ -504,19 +643,35 @@ async function updateEmailProgress(sheets, stages, progress) {
     : "";
   if (task.status === "Completed") task.completionTime = new Date().toISOString();
   await updateTask(sheets, task);
+  await appendCouncilActivity(sheets, stages, progress);
   workerLog(`Employee ${progress.employeeId}: ${task.status}`);
 }
 
-async function runEligibleEmailProject(sheets, settings, parent, projectId, paths) {
+async function runEligibleEmailProject(sheets, settings, parent, projectId, paths, { allowClarification = true } = {}) {
   const projectRoot = path.join(PROJECTS_DIR, projectId);
   const brief = JSON.parse(await fs.readFile(path.join(projectRoot, "working", "client-brief.json"), "utf8"));
   const publicRecord = JSON.parse(await fs.readFile(path.join(projectRoot, "working", "public-intake-record.json"), "utf8"));
   const eligibility = evaluatePublicPreliminary({ record: publicRecord, brief, projectRoot });
   if (!eligibility.eligible) {
     parent.status = "Blocked";
-    parent.blockerReason = "Intake held for review or missing scope information. No customer email was sent.";
+    let clarificationStatus = allowClarification ? "disabled" : "not resent by retry";
+    if (allowClarification && emailDelivery?.customerClarificationEnabled) {
+      try {
+        const queued = emailDelivery.queueClarification(projectId, eligibility.missing);
+        clarificationStatus = queued.outcome;
+        if (queued.outcome === "queued") {
+          await flushEmailDelivery();
+          clarificationStatus = emailDelivery.status(projectId).states["customer-clarification"] || "queued";
+        }
+      } catch (error) {
+        clarificationStatus = error.code || "held";
+      }
+    }
+    parent.blockerReason = allowClarification
+      ? `Assessment paused; missing scope information. Customer clarification: ${clarificationStatus}. No assessment report was sent.`
+      : `Assessment paused; required customer information is still missing. This retry did not send another clarification. Wait for the customer's reply, then retry. No assessment report was sent.`;
     await updateTask(sheets, parent);
-    workerLog(`Intake held for review; project ${projectId}; missing items ${eligibility.missing.length}.`);
+    workerLog(`Intake needs customer clarification; project ${projectId}; missing items ${eligibility.missing.length}; message ${clarificationStatus}.`);
     return false;
   }
 
@@ -528,6 +683,8 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
     const result = await runDemo({
       workspaceRoot: WORKSPACE_DIR,
       projectId,
+      trigger: "event",
+      taskId: parent.taskId,
       onProgress: (progress) => updateEmailProgress(sheets, stages, progress),
     });
     const reportSaved = result.manifest.finalStatus === "completed"
@@ -540,10 +697,44 @@ async function runEligibleEmailProject(sheets, settings, parent, projectId, path
       await updateTask(sheets, projectManager);
     }
     if (result.manifest.finalStatus !== "completed") {
-      await blockQueuedStages(sheets, stages,
-        "The workflow needs review. See the per-stage status and project files.");
+      const message = formatStopFeedback(result.manifest.stopFeedback);
+      let feedbackSaved = false;
+      try { feedbackSaved = await saveWorkflowStopFeedback(sheets, parent, projectId, result.manifestPath, result.manifest); }
+      catch { workerLog("Internal workflow feedback could not be saved to Run Outputs; the blocked task still contains the suggested fix."); }
+      await blockQueuedStages(sheets, stages, message);
+      const councilReview = result.manifest.councilReview;
+      const councilTask = stages.get("council");
+      const manager = result.manifest.agents.find(agent => agent.employeeId === "project-manager");
+      const managerCode = manager?.validation?.category || manager?.failure || "PROJECT_MANAGER_REPORT_INVALID";
+      if (councilTask?.status === "Blocked") {
+        await appendCouncilActivity(sheets, stages, {
+          employeeId: "council", projectId, phase: "council-review",
+          status: "blocked", reasonCode: managerCode,
+          inputReportSha256: manager?.outputHash || "",
+        });
+      }
+      if (emailDelivery?.enabled && (councilReview?.status === "failed" || councilTask?.status === "Blocked")) {
+        const issue = councilReview?.status === "failed"
+          ? councilReview.projectManagerRevision?.status === "failed"
+            ? "Council completed its review, but the Project Manager's revised report did not pass validation."
+            : `Council could not produce a valid report review (${councilReview.failureCode || "COUNCIL_REVIEW_FAILED"}).`
+          : `Council is blocked because the Project Manager report did not pass validation (${managerCode}): ${manager?.validation?.reason || manager?.failure || "required customer-facing report sections are missing"}.`;
+        const suggestedFix = councilReview?.status === "failed"
+          ? councilReview.projectManagerRevision?.status === "failed"
+            ? "The Project Manager agent should apply the saved Council checklist and pass host validation. Customer delivery remains held until the revised report is valid."
+            : "The Council agent should regenerate its review from validated specialist outputs and the Project Manager draft; then the Project Manager agent should apply the checklist and pass report validation."
+          : "The Project Manager agent has made two bounded repair attempts using host validation feedback. On retry, it should add the missing evidence limitations and assumptions, summarize source-supported gaps (or explicitly say none are evidenced), and provide prioritized recommendations. Council will review after the report passes validation; no customer report has been sent.";
+        try {
+          emailDelivery.queueCouncilBlocker(projectId, { runId: result.manifest.runId || parent.taskId, issue, suggestedFix });
+          await emailDelivery.flush({ projectId, kinds: ["council-blocker"] });
+          await recordEmailDelivery(sheets, projectId);
+        } catch (error) {
+          workerLog(`Boss Council alert could not be sent; ${error.code || "EMAIL_COUNCIL_NOTICE_FAILED"}.`);
+        }
+      }
       parent.status = "Blocked";
-      parent.blockerReason = "One or more employee outputs need review.";
+      parent.blockerReason = message;
+      parent.resultLink = feedbackSaved ? "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(spreadsheetId()) + "/edit" : "";
     } else {
       parent.status = "Completed";
       parent.blockerReason = "";
@@ -653,20 +844,22 @@ async function processEmailIntake(sheets) {
     const intake = registry.intakes.find((row) => row.stagingProjectId === update.projectId);
     if (!intake?.taskId) continue;
     const dashboardTask = (await readTasks(sheets)).find((row) => row.projectId === update.projectId);
-    // Never relaunch an already finished or review-blocked AI run after a
-    // container restart. A human can explicitly create a new retry task.
-    if (!dashboardTask || ["Completed", "Blocked"].includes(dashboardTask.status) &&
+    // Completed workflows stay closed. A blocked workflow resumes only for a
+    // newly recorded customer reply, as confirmed by the reply marker below.
+    if (!dashboardTask || dashboardTask.status === "Completed" &&
       dashboardTask.executionMode === "email-intake-eight-agent") continue;
     const processedPath = path.join(GMAIL_STATE_DIR, "processed-projects.json");
     let processed = {};
     try { processed = JSON.parse(await fs.readFile(processedPath, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
-    if (processed[update.projectId]) continue;
+    const replyMarker = intake.followupMessageId ? `reply:${intake.followupMessageId}` : null;
+    if (dashboardTask.status === "Blocked" && dashboardTask.executionMode === "email-intake-eight-agent" && !replyMarker) continue;
+    if (processed[update.projectId] && (!replyMarker || String(processed[update.projectId]).startsWith(replyMarker))) continue;
 
     try {
       const completed = await runEligibleEmailProject(sheets, settings, dashboardTask, update.projectId, paths);
-      processed[update.projectId] = completed ? "completed" : "held-for-review";
+      processed[update.projectId] = completed ? "completed" : (replyMarker || "held-for-review");
     } catch (error) {
-      processed[update.projectId] = "blocked";
+      processed[update.projectId] = replyMarker || "blocked";
       workerLog(`Email workflow blocked; project ${update.projectId}; ${error.code || "WORKFLOW_ERROR"}.`);
     }
     const tempPath = processedPath + ".tmp";
@@ -676,6 +869,39 @@ async function processEmailIntake(sheets) {
 }
 
 let busy = false;
+async function processEmailWorkflowRetries(sheets) {
+  const rows = await readTasks(sheets);
+  const retries = rows.filter(task => task.executionMode === "email-intake-eight-agent-retry" && task.status === "Queued");
+  if (!retries.length) return;
+  const paths = emailPaths();
+  const settings = loadConfiguration(WORKSPACE_DIR);
+  settings.queueRoot = path.join(WORKER_STATE_DIR, "orchestrator-queue");
+  for (const retry of retries) {
+    try {
+      const parent = rows.find(task => task.taskId === retry.parentTaskId && task.projectId === retry.projectId);
+      if (!/^INTAKE-[a-f0-9]{24}$/.test(retry.projectId || "") || !parent ||
+          parent.status !== "Blocked" || parent.employeeId !== "client-manager" ||
+          parent.executionMode !== "email-intake-eight-agent") {
+        throw new Error("Retry source is no longer an eligible blocked Client Manager email task.");
+      }
+      const duplicate = rows.find(task => task.taskId !== retry.taskId && task.projectId === retry.projectId &&
+        ["Queued", "In Progress"].includes(task.status) &&
+        ["email-intake-eight-agent", "email-intake-eight-agent-retry"].includes(task.executionMode));
+      if (duplicate) throw new Error("Another email workflow task is already active for this project.");
+      const registry = loadClientRegistry(paths.registryPath);
+      const intake = registry.intakes.find(item => item.stagingProjectId === retry.projectId && item.taskId);
+      if (!intake) throw new Error("No staged customer inquiry was found for this project.");
+      workerLog(`Explicit email workflow retry started; project ${retry.projectId}; task ${retry.taskId}.`);
+      await runEligibleEmailProject(sheets, settings, retry, retry.projectId, paths, { allowClarification: true });
+    } catch (error) {
+      retry.status = "Blocked";
+      retry.blockerReason = sanitizeDiagnostic(error.message || "Email workflow retry failed.");
+      await updateTask(sheets, retry);
+      workerLog(`Email workflow retry blocked; project ${retry.projectId}; ${retry.blockerReason}`);
+    }
+  }
+}
+
 async function reconcileRecoveredDashboard(sheets) {
   const tasks = await readTasks(sheets);
   const parents = tasks.filter(task => task.executionMode === "email-intake-eight-agent" &&
@@ -707,6 +933,133 @@ async function reconcileRecoveredDashboard(sheets) {
     }
   }
 }
+async function readOpenJarvisJson(request, limit = 16_000) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) throw Object.assign(new Error("Request is too large."), { code: "REQUEST_TOO_LARGE" });
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw Object.assign(new Error("Request JSON is invalid."), { code: "REQUEST_JSON_INVALID" }); }
+}
+
+function openJarvisWorkerAuthorized(request) {
+  const expected = Buffer.from(String(process.env.OPENJARVIS_TOOL_TOKEN || ""));
+  const match = String(request.headers.authorization || "").match(/^Bearer (.+)$/);
+  const supplied = Buffer.from(match?.[1] || "");
+  return expected.length > 0 && expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
+}
+
+function sendWorkerJson(response, status, body) {
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  response.end(JSON.stringify(body));
+}
+
+async function loadLatestCustomerInquiry(sheets) {
+  const task = latestCustomerInquiry(await readTasks(sheets));
+  if (!task) return null;
+  const projectRoot = path.resolve(PROJECTS_DIR, task.projectId);
+  const projectRootReal = await fs.realpath(projectRoot);
+  const projectsRootReal = await fs.realpath(PROJECTS_DIR);
+  if (!projectRootReal.startsWith(projectsRootReal + path.sep))
+    throw Object.assign(new Error("Customer project path is invalid."), { code: "INQUIRY_PATH_INVALID" });
+  const sourcePath = path.join(projectRootReal, "client-input", "gmail-intake.json");
+  const sourceStat = await fs.lstat(sourcePath);
+  if (!sourceStat.isFile() || sourceStat.isSymbolicLink())
+    throw Object.assign(new Error("Original email source is not a regular file."), { code: "INQUIRY_SOURCE_INVALID" });
+  const source = JSON.parse(await fs.readFile(sourcePath, "utf8"));
+  let followup = null;
+  try {
+    const state = JSON.parse(await fs.readFile(path.join(GMAIL_STATE_DIR, "customer-followups.json"), "utf8"));
+    followup = state.projects?.[task.projectId] || null;
+  } catch (error) { if (error.code !== "ENOENT") throw error; }
+  return { task, source, view: customerInquiryView(task, source, {
+    clarificationEnabled: emailDelivery?.customerClarificationEnabled === true,
+    followup,
+  }) };
+}
+
+async function handleOpenJarvisWorker(request, response) {
+  const url = new URL(request.url || "/", "http://localhost");
+  if (!url.pathname.startsWith("/internal/openjarvis/")) return false;
+  if (!openJarvisWorkerAuthorized(request)) {
+    sendWorkerJson(response, 401, { error: "Not authorized." });
+    return true;
+  }
+  if (!["GET", "POST"].includes(request.method || "")) {
+    sendWorkerJson(response, 405, { error: "Method not allowed." });
+    return true;
+  }
+  if (!workerSheets) {
+    sendWorkerJson(response, 503, { error: "Worker is not ready.", code: "WORKER_NOT_READY" });
+    return true;
+  }
+  if (url.pathname === "/internal/openjarvis/customer-inquiries/latest" && request.method === "GET") {
+    try {
+      const latest = await loadLatestCustomerInquiry(workerSheets);
+      sendWorkerJson(response, 200, latest ? { inquiry: latest.view } : { inquiry: null });
+    } catch (error) {
+      sendWorkerJson(response, 409, { error: error.message, code: error.code || "INQUIRY_UNAVAILABLE" });
+    }
+    return true;
+  }
+  if (url.pathname === "/internal/openjarvis/customer-inquiries/clarification" && request.method === "POST") {
+    if (busy) {
+      sendWorkerJson(response, 409, { error: "Worker is busy; retry after its current job.", code: "WORKER_BUSY" });
+      return true;
+    }
+    busy = true;
+    try {
+      const body = await readOpenJarvisJson(request);
+      const latest = await loadLatestCustomerInquiry(workerSheets);
+      if (!latest) {
+        sendWorkerJson(response, 404, { error: "No staged customer inquiry is available.", code: "INQUIRY_NOT_FOUND" });
+        return true;
+      }
+      validateCustomerClarification({
+        projectId: body.projectId,
+        latestProjectId: latest.task.projectId,
+        source: latest.source,
+        missingInformation: body.missingInformation,
+        clarificationEnabled: emailDelivery?.customerClarificationEnabled === true,
+      });
+      const queued = emailDelivery.queueClarification(body.projectId, body.missingInformation);
+      if (queued.outcome === "queued") {
+        const results = await emailDelivery.flush({ projectId: body.projectId, kinds: ["customer-clarification"] });
+        const result = results.find(item => item.kind === "customer-clarification");
+        const deliveryStatus = emailDelivery.status(body.projectId).states["customer-clarification"] || "queued";
+        workerLog(`OpenJarvis customer clarification for ${body.projectId}: ${deliveryStatus}.`);
+        sendWorkerJson(response, 200, {
+          projectId: body.projectId, outcome: deliveryStatus,
+          sentCount: emailDelivery.status(body.projectId).states["customer-clarification"] === "sent" ? queued.sequence : Math.max(0, (queued.sequence || 1) - 1),
+          code: result?.code || null,
+        });
+      } else {
+        sendWorkerJson(response, 200, { projectId: body.projectId, outcome: queued.outcome, sentCount: queued.sentCount || 0 });
+      }
+    } catch (error) {
+      const status = error.code === "INQUIRY_NOT_LATEST" ? 409
+        : error.code === "WORKER_BUSY" ? 409
+        : error.code === "CLARIFICATION_DISABLED" ? 409
+        : error.code === "CLARIFICATION_ATTACHMENT_REVIEW" ? 409
+        : error.code === "CLARIFICATION_SOURCE_UNVERIFIED" ? 409
+        : error.code === "REQUEST_TOO_LARGE" ? 413
+        : error.code === "REQUEST_JSON_INVALID" ? 400
+        : error.code === "CLARIFICATION_FIELDS_INVALID" ? 400
+        : 500;
+      sendWorkerJson(response, status, { error: status === 500 ? "Customer clarification could not be prepared." : error.message,
+        code: /^[A-Z_]{3,60}$/.test(error.code || "") ? error.code : "CLARIFICATION_FAILED" });
+    } finally {
+      busy = false;
+    }
+    return true;
+  }
+  sendWorkerJson(response, 404, { error: "OpenJarvis worker tool not found." });
+  return true;
+}
+
 async function pollQueue(sheets) {
   if (busy) return;
   busy = true;
@@ -718,6 +1071,7 @@ async function pollQueue(sheets) {
       await processJob(sheets, job);
     }
     await processEmailIntake(sheets);
+    await processEmailWorkflowRetries(sheets);
     await reconcileRecoveredDashboard(sheets);
     // Recover a validated report if the process exited between generation and enqueue.
     // Only requests with this policy's intake events are eligible, not old history.
@@ -734,10 +1088,16 @@ async function pollQueue(sheets) {
   }
 }
 
-const server = http.createServer((request, response) => {
+const server = http.createServer(async (request, response) => {
   if (request.method === "GET" && request.url === "/health") {
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ ok: true, workerEnabled: process.env.AGENT_WORKER_ENABLED === "true" }));
+    return;
+  }
+  try {
+    if (await handleOpenJarvisWorker(request, response)) return;
+  } catch (error) {
+    sendWorkerJson(response, 500, { error: "Worker request failed.", code: error.code || "WORKER_REQUEST_FAILED" });
     return;
   }
   response.writeHead(404);
@@ -774,9 +1134,10 @@ server.listen(port, "0.0.0.0", async () => {
     try {
       const deliveryConfig = emailDeliveryConfig();
       emailDelivery = createCloudEmailDelivery({ projectsRoot: PROJECTS_DIR,
-        stateRoot: path.join(WORKER_STATE_DIR, "email-delivery"), config: deliveryConfig,
+        stateRoot: path.join(WORKER_STATE_DIR, "email-delivery"),
+        customerFollowupStatePath: path.join(GMAIL_STATE_DIR, "customer-followups.json"), config: deliveryConfig,
         log: result => workerLog(`Email ${result.kind}: ${result.status}${result.code ? " (" + result.code + ")" : ""}.`) });
-      console.log(deliveryConfig.enabled ? "Cloud email delivery enabled: customer receipt, Boss request details, and validated customer report with Boss CC."
+      console.log(deliveryConfig.enabled ? `Cloud email delivery enabled: customer receipt, Boss request details, and validated customer report with Boss CC; customer clarification ${deliveryConfig.customerClarificationEnabled ? "enabled" : "disabled"}.`
         : "Cloud email delivery disabled. Set EMAIL_DELIVERY_ENABLED=true and configure BOSS_EMAIL plus the separate Gmail sending grant.");
     } catch (error) {
       console.error("Cloud email delivery disabled:", error.code || "EMAIL_CONFIG_INVALID");
@@ -787,8 +1148,10 @@ server.listen(port, "0.0.0.0", async () => {
     await fs.mkdir(WORKER_STATE_DIR, { recursive: true });
     await fs.mkdir(GMAIL_STATE_DIR, { recursive: true });
     const sheets = await makeSheetsClient();
+    workerSheets = sheets;
     await ensureTab(sheets, TASK_TAB, TASK_HEADERS);
     await ensureOutputsTab(sheets);
+    await ensureTab(sheets, "Council Activity", COUNCIL_ACTIVITY_HEADERS);
     if (emailDelivery?.enabled) await ensureTab(sheets, EMAIL_STATUS_TAB, EMAIL_STATUS_HEADERS);
     console.log("Google Sheet queue connected; checking for queued work.");
     if (process.env.EMAIL_INTAKE_ENABLED === "true") {

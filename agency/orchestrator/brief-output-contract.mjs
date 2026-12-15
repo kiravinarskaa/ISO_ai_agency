@@ -35,6 +35,7 @@ export function briefOutputInstructions(projectId, classificationRequired, sourc
     "scope must be a nonempty string when the request states what the assessment includes or covers, including prose such as 'The proposed scope includes ...'. Preserve stated boundaries and exclusions. Missing policies, evidence or controls are assessment gaps, not a reason to replace an explicitly supplied scope with null.",
     `The only supplied source paths are: ${JSON.stringify(sourcePaths)}. Cite the relevant paths in known_facts[].source and sources; do not invent filenames or use absolute paths.`,
     ...(classificationRequired ? [
+      "Interpret the intake request from meaning and context, not exact keywords or English wording. It may be written in another language or ordinary rich-text formatting. When useful, translate or summarize for internal analysis while preserving the original source as evidence. If intent is unclear, classify it as a general inquiry and state the clarification needed.",
       `intake_classification is REQUIRED. Its category must equal exactly one of ${JSON.stringify(INTAKE_CATEGORIES)}.`,
       "Its reason must be a nonempty string. claimed_organization must be a source-supported string or null, never omitted. A claimed organization is not verified identity. Use suspicious_or_requires_review when the evidence requires a security hold; never change a classification merely to pass validation.",
     ] : []),

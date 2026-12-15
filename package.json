@@ -9,6 +9,8 @@
     "start": "node agency/cloud-worker.mjs"
   },
   "dependencies": {
-    "googleapis": "^171.0.0"
+    "googleapis": "^171.0.0",
+    "mammoth": "1.13.0",
+    "pdf-parse": "2.4.5"
   }
 }

@@ -1,50 +1,86 @@
-﻿/** Employer-facing Project Manager report contract. No assessment facts are synthesized here. */
-export const MANAGEMENT_SECTIONS = ['Executive summary','Scope and evidence basis','Findings and business impact','Work completed and remediation status','Recommendations','Remediation roadmap','Metrics and limitations','Employee contributions'];
-export const FINDING_FIELDS = ['Evidence and confidence','Issue','Potential business impact','Recommended action','Rationale','Suggested owner','Suggested target','Remediation status','Closure evidence'];
-/** Execution metadata is observed by the host, not inferred by the model. */
-export function withExecutionSnapshot(text, workflow) {
- const cell = value => String(value ?? '').replace(/[\r\n|]/g, ' ').replace(/</g, '&lt;').replace(/>/g, '&gt;');
- const body = text.split(/(?=^##[ \t]+)/m)
-  .filter(section => !/^##[ \t]+Execution status[ \t]*\r?$/im.test(section.split('\n')[0]))
-  .join('').trimEnd();
- const table = ['## Execution status',
-  'Host-recorded snapshot before Project Manager generation. These are workflow execution states, not customer control effectiveness or the final delivery status.',
-  '| Employee ID | Observed status | Recorded blocker |', '| --- | --- | --- |',
-  ...workflow.map(row => `| ${cell(row.employeeId)} | ${cell(row.status)} | ${cell(row.blocker || 'None recorded')} |`)];
- return body + '\n\n' + table.join('\n') + '\n';
-}
+/** Customer-facing readiness report contract. Operational workflow data stays in the internal run manifest. */
+export const MANAGEMENT_SECTIONS = [
+  "Executive summary", "Readiness conclusion", "Scope and evidence reviewed",
+  "Key gaps and business impact", "Prioritized recommendations",
+  "Suggested next steps", "Limitations and assumptions",
+];
+export const FINDING_FIELDS = [
+  "Evidence and confidence", "Gap", "Business impact", "Recommended action",
+  "Priority", "Suggested owner", "Suggested target",
+];
+
 export function validateManagementReport(text) {
- const errors=[];
- for(const title of MANAGEMENT_SECTIONS) if(!new RegExp('^## '+title+'\\s*$','im').test(text)) errors.push('missing management section: '+title);
- const findings=text.split(/^### Finding\s+[^\n]+/im).slice(1);
- if(!findings.length && !/no material issues can be established from the supplied evidence/i.test(text)) errors.push('provide numbered findings or an explicit evidence-based no-findings statement');
- const fields=FINDING_FIELDS;
- for(let i=0;i<findings.length;i++) {
- const block=findings[i].split(/^## /m)[0];
- for(const field of fields) {
-   // Common Markdown puts the colon either inside or outside the bold label.
-   // Check line-by-line so an empty label cannot borrow the next line's text.
-   const pattern = new RegExp('^[ \\t]*(?:[-*][ \\t]+)?(?:\\*\\*'+field+':\\*\\*|\\*\\*'+field+'\\*\\*:|'+field+':)[ \\t]*(.*)$','i');
-   const present = block.split(/\r?\n/).some(line => {
-     const match = line.match(pattern);
-     return match && match[1].replace(/\*|`|_/g,'').trim().length > 0;
-   });
-   if(!present) errors.push('finding '+(i+1)+' lacks '+field);
- }
- }
- return {valid:errors.length===0,errors};
+  const errors = [];
+  const lines = text.split("\n");
+  for (const title of MANAGEMENT_SECTIONS) {
+    if (!lines.some(line => line.trim() === "## " + title))
+      errors.push("missing customer report section: " + title);
+  }
+  const lower = text.toLowerCase();
+  if (!["not ready", "not yet ready", "partially ready", "ready for certification", "readiness cannot yet be determined"].some(value => lower.includes(value)))
+    errors.push("state a plain-language readiness conclusion");
+  const limitationIndex = lines.indexOf("## Limitations and assumptions");
+  if (limitationIndex < 0 || !lines.slice(limitationIndex + 1).some(line => line.trim()))
+    errors.push("state evidence limitations and assumptions");
+  if (["## execution status", "## employee contributions", "## metrics and limitations", "employeeid", "council review", "workflow status manifest", "client-manager", "isms-readiness-planner", "requirements-evidence-specialist", "technical-controls-analyst", "security-awareness-specialist", "corrective-action-specialist", "readiness-metrics-analyst", "project-manager"].some(value => lower.includes(value)))
+    errors.push("remove internal workflow performance details from the customer report");
+
+  const findings = [];
+  let current = null;
+  for (const line of lines) {
+    if (line.startsWith("## ")) {
+      if (current) findings.push(current);
+      current = null;
+    }
+    if (/^### (?:Gap|Finding)\s+\d+/i.test(line)) {
+      if (current) findings.push(current);
+      current = [];
+      continue;
+    }
+    if (current) current.push(line);
+  }
+  if (current) findings.push(current);
+  for (let i = 0; i < findings.length; i++) {
+    const block = findings[i];
+    for (const field of FINDING_FIELDS) {
+      const pattern = new RegExp("^[ \\t]*(?:[-*][ \\t]+)?(?:\\*\\*" + field + ":\\*\\*|\\*\\*" + field + "\\*\\*:|" + field + ":)[ \\t]*(.*)$", "i");
+      const present = block.some(line => {
+        const match = line.match(pattern);
+        return match && match[1].replace(/[*_`]/g, "").trim().length > 0;
+      });
+      if (!present) errors.push("gap " + (i + 1) + " lacks " + field);
+    }
+  }
+  if (!findings.length && !lower.includes("no material gaps are evidenced"))
+    errors.push("summarize evidence-based gaps or explicitly state none are evidenced");
+  const recIndex = lines.indexOf("## Prioritized recommendations");
+  const nextIndex = lines.indexOf("## Suggested next steps");
+  if (recIndex < 0 || nextIndex <= recIndex || !lines.slice(recIndex + 1, nextIndex).some(line => line.trim()))
+    errors.push("include actionable prioritized recommendations");
+  return { valid: errors.length === 0, errors };
 }
+
+/** Compatibility helper retained for callers; it never appends workflow state. */
+export function withExecutionSnapshot(text) { return String(text); }
+
 export function managementOutputTemplate() {
- return [
-  'Required report layout follows. Retain every heading exactly. Replace all <...> placeholders with source-grounded analysis; never copy placeholders into the finished report.',
-  '# ISO/IEC 27001 readiness preparation report',
-  ...['Executive summary','Scope and evidence basis','Established facts','Missing evidence','Assumptions'].flatMap(title => ['## '+title,'<Concise source-grounded content; state limitations where evidence is absent.>']),
-  '## Findings and business impact',
-  '### Finding 1 <Descriptive issue title>',
-  ...FINDING_FIELDS.map(field => field+': <Nonempty source-grounded explanation; proposed owners/targets are recommendations.>'),
-  '<Repeat the complete nine-field finding block for each additional supported issue. If no issue is supported, replace the finding blocks with the explicit no-findings statement from the task, with evidence limitations. Do not omit client-reported weaknesses.>',
-  ...['Work completed and remediation status','Recommendations','Remediation roadmap','Metrics and limitations','Employee contributions','Execution status'].flatMap(title => ['## '+title,'<Source-grounded content required by the task. Execution status must cover every supplied employee ID and observed status.>']),
-  'Self-check before returning: every required level-two heading exists; each finding includes all nine nonempty labeled lines; recommendations are not described as implemented changes; every supplied execution-status row is included.',
- ].join('\n\n');
+  return [
+    "Customer report requirements. Keep it concise, direct, and useful to the customer. Do not include agent names/statuses, Council feedback, workflow execution, run IDs, internal artifacts, or metrics about the AI team.",
+    "# ISO/IEC 27001 readiness report",
+    ...MANAGEMENT_SECTIONS.flatMap(title => ["## " + title, "<Replace with concise evidence-grounded customer-facing content.>"]),
+    "Under Readiness conclusion, choose and explain one: Not ready, Not yet ready, Partially ready, Ready to proceed to certification audit, or Cannot yet determine from available evidence. Never guarantee certification; readiness is not a certification decision.",
+    "Under Scope and evidence reviewed, summarize the requested scope and distinguish client-reported facts from documents or records actually reviewed. Under Key gaps, explain practical business impact. Under Prioritized recommendations, number the most important actions in order. For every evidence-supported gap, use an exact Markdown heading such as \"### Gap 1: Short title\" with sequential numbering, then include these exact labels: Evidence and confidence; Gap; Business impact; Recommended action; Priority; Suggested owner; Suggested target. Mark targets and owners as proposals. If no material gaps are evidenced, include the exact sentence \"No material gaps are evidenced\" and explain unavailable evidence separately.",
+    "Under Limitations and assumptions, include a direct statement that this preliminary assessment relies on client-provided information and documents; controls were not independently tested unless the evidence explicitly demonstrates testing, so operating effectiveness is not verified. Under Prioritized recommendations, always provide at least one numbered, concrete next action when the evidence is incomplete (for example, agree the ISMS scope, perform the information-security risk assessment, and document and approve the risk-treatment plan); label it as a proposed next step and never imply it is already done. State the next evidence or client input needed in one concise consolidated list. If evidence was not supplied, say what could not be verified and how that limits the conclusion.",
+    "Never include internal workflow performance, employee contributions, run timing, validation status, execution status, blocked/failed worker details, or Council review. Do not reproduce raw emails, credentials, or personal data. Do not claim certification or audit conformity.",
+  ].join("\n\n");
 }
-export const MANAGEMENT_INSTRUCTION = `Use exactly these level-two headings in the final report: ${MANAGEMENT_SECTIONS.join('; ')}. Also retain Established facts, Missing evidence, Assumptions and Execution status. Under Findings and business impact, write each material issue as a level-three heading starting Finding followed by a number and descriptive title. Each finding must have non-empty labeled lines: Evidence and confidence:; Issue:; Potential business impact:; Recommended action:; Rationale:; Suggested owner:; Suggested target:; Remediation status:; Closure evidence:. Cite the source artifact for each issue. Owners and relative targets are proposals requiring management approval. If no issue can be supported, state No material issues can be established from the supplied evidence and explain what evidence is needed. Do not use this statement to omit issues explicitly reported in source evidence. Work completed means assessment activities actually evidenced; never describe recommendations as implemented fixes. Include all eight employee contributions with deliverables and decisions for management. No raw email, credentials or logs in the report. Use one clear evidence limitation up front and concise confidence labels throughout.`;
+
+export const MANAGEMENT_INSTRUCTION = [
+  "Use exactly these customer-facing level-two headings: " + MANAGEMENT_SECTIONS.join("; ") + ".",
+  "Write for the customer, not the agency's internal team. Lead with a direct readiness conclusion and explain the basis.",
+  "Distinguish client-reported statements from evidence actually reviewed. Use only supplied files and identify evidence in customer-readable terms, never by internal working filename or path.",
+  "Identify the most important readiness gaps and explain their business impact. Give a short, ordered, actionable recommendation list and practical next steps.",
+  "If a recommendation depends on missing evidence, state exactly what evidence would resolve the uncertainty. State limitations plainly.",
+  "Never invent facts, controls, evidence, scores, owners, or dates. Owners and targets are proposals.",
+  "Do not mention employees, agent contributions, Council, workflow statuses, run IDs, execution performance, internal artifacts, or AI process details. Do not claim certification or audit conformity.",
+].join(" ");

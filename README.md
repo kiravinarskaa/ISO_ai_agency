@@ -1,97 +1,48 @@
-# ISO IEC 27001 2022 Readiness Assessment AI Agency
+# ISO/IEC 27001 Readiness Assessment AI Agency
 
-Documentation updated 6 November 2026.
+Documentation reconciled with the workspace source on 18 November 2026. The current operating deployment is on Railway; the local launcher is retained as an alternate code path but is not used by this deployment. See [Architecture and workflow](ARCHITECTURE.md) for the system map.
 
-Worker update, 16 November 2026: remote Ollama now defaults to a direct,
-text-only API executor. Node.js supplies bounded source contents, validates
-responses and saves each owned artifact; it does not launch Codex or require
-Linux namespaces for this mode. All eight roles share the existing sequencing
-and output checks. See [Ollama Cloud setup](CLOUD-WORKER.md#ollama-cloud-direct-execution).
-The older CLI descriptions below apply to the retained Codex execution mode.
+This educational prototype organizes supplied information and prepares readiness-planning materials. It does not conduct an accredited certification audit, certify an organization, or establish compliance. Customer statements and synthetic evidence remain unverified unless independently supported.
 
-This educational prototype coordinates eight AI employees to organize a customer request, review supplied information and evidence, recommend improvements, and prepare a management report. It supports readiness preparation; it does not conduct an accredited certification audit, certify an organization, or establish compliance.
+## Railway deployment
 
-## Purpose and current implementation
+The application uses two separate Railway services:
 
-AI employees use Codex CLI to interpret project files and write deliverables. Node.js ES modules control intake, sequencing, dependencies, guards, validation, recovery, Google Sheets publication and email delivery. The agency runtime remains Node.js. The local Windows PC and foreground launcher must stay running and connected; automatic startup and cloud execution are not established features.
+- **Boss dashboard:** Public authenticated interface for task views, reports, history, chat, and Google Sheets access. It does not run employee work.
+- **Agent worker:** Private service that polls the Sheets task queue, runs eligible work through the shared eight-role runner, and records progress. It can also poll Gmail and send email when those separate options are configured.
 
-## Eight employees
+The worker claims only queued tasks marked `synthetic-eight-agent`, created with the dashboard's **Run the full eight-agent synthetic demo** option. It does not run ordinary manual or named-employee assignments. The worker uses Ollama Cloud direct execution and requires a persistent Railway Volume mounted at `/app/agency/projects`. See [Railway worker setup](CLOUD-WORKER.md).
 
-| Employee | Output in the project working folder |
-|---|---|
-| Client Manager | `client-brief.json` |
-| ISMS Readiness Planner | `isms-readiness-plan.md` |
-| Evidence Specialist | `evidence-register.md` |
-| Technical Controls Specialist | `technical-controls-assessment.md` |
-| Security Awareness Specialist | `awareness-training-plan.md` |
-| Corrective Actions Specialist | `corrective-action-register.md` |
-| Metrics Specialist | `readiness-dashboard.md` |
-| Project Manager | `final-agency-report.md`, packaged as `final-agency-report.docx` |
+The worker processes roles sequentially and passes context through project files. The active roster is Client Manager, ISMS Readiness Planner, Requirements/Evidence Specialist, Technical Controls Analyst, Security Awareness Specialist, Corrective Action Specialist, Readiness Metrics Analyst, and Project Manager. Each role owns an output under `agency/projects/<project-id>/working/`.
 
-The existing directory names remain `requirements-evidence-specialist`, `technical-controls-analyst`, `corrective-action-specialist` and `readiness-metrics-analyst`. The authoritative eight-role roster is in `agency/demo/run-demo.mjs`. The separate orchestrator registry enables Client Manager intake only; its disabled specialist entries do not disable the eight-role runner.
+When enabled, Gmail intake uses a read-only grant and classifies staged messages before dispatch. Cloud customer and Boss email delivery is a separate opt-in path using a separate Gmail sending grant. See [Cloud email delivery](agency/integrations/reporting/CLOUD-EMAIL.md).
 
-## Workflow
+## Completion and evidence
 
-Customer email -> Gmail screening and deduplication -> staged `INTAKE-*` project -> Client Manager classification and sufficiency checks -> Planner -> Evidence -> Technical Controls -> Awareness -> Corrective Actions -> Metrics -> Project Manager -> output validation and local Word export -> policy-authorized Sheets reporting and email.
+A completed run requires all eight accepted role outputs and a successful `final-agency-report.docx` export. Validated unchanged artifacts may be reused, so completion does not necessarily mean eight new model calls. The worker also saves validated final report data to the dashboard's `Run Outputs` tab.
 
-Specialists currently execute sequentially. Files are explicit handoffs, not shared hidden model conversations. Technical Controls and Awareness use the brief and plan; Corrective Actions and Metrics require wider specialist inputs. Project Manager may write a blocker report when optional inputs are absent, but a complete run still requires all eight employee outputs to validate and the DOCX export to succeed.
+Structural validation checks format and required sections; it does not verify factual claims, control effectiveness, remediation, certification, or customer identity. Missing evidence is not proof that a control is absent. Review reports for factual accuracy and visual quality before external use.
 
-Anyone can submit an inquiry without a sender allowlist. Suspicious classifications remain held for review. Adequate information does not override a security hold or verify customer identity. Missing information stops dependent work. Intake recovery can populate omitted arrays from explicit source statements; requests to supply information are not themselves evidence. Attachments are recorded as metadata, not automatically downloaded or executed. Authorized operators supply additional project evidence under `client-input`.
+The agency `Ledger` records role outcomes per run. The dashboard `Task Ledger` records assigned tasks and worker stages. `Run Outputs` and `Email Delivery` are separate records. A status row, health endpoint, provider response, or historical manifest alone does not prove a current end-to-end run or inbox receipt.
 
-Daily public intake and public execution caps are currently disabled at the operator's request. Message deduplication, one-at-a-time execution, project locks, employee budgets and guards, bounded retries, and customer-message limits remain active. The former temporary demo allowance has been removed. Previously held messages do not automatically re-enter the queue.
+## Alternate local code path
 
-## Run locally
+The repository retains `agency/start-agency.mjs` for local Windows operation. It shares the eight-role runner but has separate queues and runtime state. It is not required for the Railway dashboard or worker, and the current deployment does not depend on a local PC or launcher.
 
-Use the existing Node.js and Codex CLI installation and authorized accounts. Preserve existing credentials, configuration and installation receipts.
+## Documentation
 
-```powershell
-cd D:\AgentOps
-node agency/integrations/gmail/gmail.mjs check-config
-node agency/integrations/gmail/gmail.mjs verify
-node agency/integrations/reporting/reporting.mjs check-config
-node agency/start-agency.mjs
-```
+- [Architecture and workflow](ARCHITECTURE.md) — components, data boundaries, and operating paths
+- [Railway worker](CLOUD-WORKER.md) — worker configuration, eligible tasks, and execution
+- [Boss dashboard](boss-dashboard/README.md) — dashboard features, Sheets tabs, chat, and deployment
+- [Eight-role runner](agency/demo/README.md) — dependencies, artifacts, validation, and recovery
+- [Gmail intake](agency/integrations/gmail/README.md) — screening, staging, classification, and routing
+- [Reporting](agency/integrations/reporting/README.md) — Sheets reporting and local notifications
+- [Cloud email delivery](agency/integrations/reporting/CLOUD-EMAIL.md) — Railway customer/Boss delivery and durable send state
+- [Security](SECURITY.md) and [Code guide](CODE_GUIDE.md)
 
-Keep one launcher open. Initial mailbox polling baselines existing inbox IDs; send a fresh request after monitoring starts. Ctrl+C requests graceful shutdown. The terminal hides idle polling, repeated unchanged intake messages and historical incomplete-request notices, while showing new activity, progress and failures. Console times use Asia/Tashkent; persisted timestamps generally use UTC.
+Role workspaces may contain inherited routines and reference material beyond the active assessment. Only the eight role/routine pairs in `agency/demo/run-demo.mjs` run in this workflow. Optional n8n files describe a separate scaffold and do not replace the Railway dashboard or worker.
 
-To inspect or execute an existing local project without directly sending email or publishing:
+## Verification
 
-```powershell
-node agency/demo/run-demo.mjs --project <project-id> --dry-run
-node agency/demo/run-demo.mjs --project <project-id>
-```
+To confirm current end-to-end operation, check the deployed revision, a fresh eligible task, all eight stage results, the final manifest and DOCX, Sheets publication, and inbox receipt if email delivery is enabled. Review current run records; do not infer success from an old dashboard row or historical demo.
 
-Replace placeholders with an existing project ID. A dry run does not execute employees or establish live completion. A real run can reuse unchanged validated artifacts. See [runner documentation](agency/demo/README.md).
-
-## Reports and integrations
-
-The Project Manager writes an employer-facing synthesis: executive summary, findings, evidence and confidence, potential business impact, recommended action and rationale, proposed owner and target, remediation status, closure criteria, roadmap, metrics limitations and employee contributions. Proposed fixes are not described as implemented. Automated structural validation does not establish factual accuracy, control effectiveness or visual layout approval. Review the Word report before external delivery.
-
-The Sheets ledger publishes exactly eight allowlisted columns: `run_id`, `project_id`, `employee_id`, `routine`, `execution_status`, `artifact_basename`, `validation_status`, `timestamp`. Rows are upserted by run and employee. Different run IDs preserve different attempts; they are not necessarily duplicate processing. This execution ledger is not the full course Boss Command Center.
-
-Automatic progress, final publication and internal completion email require an operator-created policy bound to the configured spreadsheet and recipient. Internal completion messages contain statuses, no report body and no dashboard link. The current internal template labels delivery as a fictional test; it is not a production customer-report template.
-
-Customer acknowledgment, clarification and completion notices require a customer-contact policy and authenticated original-message/thread provenance. Customer sending can explicitly reuse the existing Gmail send grant with `--sending-grant send`; read-only intake remains separate. Customer bodies contain no internal project reference, links, raw report or attachment. Completion notices arrange report review and delivery rather than delivering the DOCX itself. See [customer responses](agency/CUSTOMER-RESPONSES.md) and [reporting](agency/integrations/reporting/README.md).
-
-## State and recovery
-
-Projects retain source inputs, working artifacts, employee runtime state and per-run manifests. Hash checks enable safe reuse. Preflight checks verify restricted workspace write/readback and record safe process diagnostics on failure.
-
-A newer completed local recovery manifest can resume automatic reporting after exhausted agent-validation retries. The launcher preserves recovery history and reporting authorization, and does not blindly replay uncertain or sent delivery. Operator revision recovery is separate from normal retries and preserves spent employee budgets. See the runner documentation before using it; do not delete leases or reset state to force a success.
-
-## Verification and limitations
-
-During the 6 November 2026 session, a recovered assessment completed with all eight outputs validated and a local DOCX generated. Sheets publication, internal completion-email receipt and a customer acknowledgment were demonstrated. A complete customer clarification exchange and customer completion notice are not both confirmed by the available evidence. Fresh runs can still fail preflight, validation or guard checks. Individual test suites passed at their implementation stages; no single aggregate current test count is asserted here.
-
-Synthetic evidence must remain identified as synthetic. Missing evidence is not proof a control is absent. No verified readiness score should be assigned without a supported measurement basis.
-
-The course additionally requires a publicly hosted authenticated Boss dashboard, task assignment, task filters, employee cards, saved data-grounded chat, the prescribed task-ledger schema, daily/weekly reports and export, daily email evidence on three different days, and submission artifacts. These requirements are not established as completed by this local pipeline. Lecturer approval status must be confirmed separately.
-
-## Documentation and publication
-
-- [Architecture](ARCHITECTURE.md)
-- [Security](SECURITY.md)
-- [Code guide](CODE_GUIDE.md)
-- [Word report contract](agency/PROJECT-MANAGER-DOCX.md)
-
-The implementation adapts the [ai-employees template](https://github.com/markfulton/ai-employees). Preserve upstream license notices and confirm license/attribution files before redistribution. This workspace was not initialized as a Git repository at the documentation review. Existing ignore rules are not a publication security audit: review policies, generated reports, configuration and the exact upload set before publishing. Do not commit credentials, authorization tokens, customer inputs or local authorization records.

@@ -1,4 +1,4 @@
-// Convert the existing eight-employee execution ledger into dashboard tasks.
+// Convert the existing eight-worker execution ledger and Council stage into dashboard tasks.
 // The source rows are written by the agency runner; this view is read-only.
 export const EXECUTION_LEDGER_HEADERS = [
   "run_id",
@@ -20,6 +20,7 @@ const EMPLOYEE_IDS = new Set([
   "corrective-action-specialist",
   "readiness-metrics-analyst",
   "project-manager",
+  "council",
 ]);
 
 const DASHBOARD_STATUS = Object.freeze({
@@ -33,7 +34,7 @@ const DASHBOARD_STATUS = Object.freeze({
 });
 
 /** Map one validated execution-ledger row to the dashboard's task schema. */
-export function executionRowToTask(row) {
+export function executionRowToTask(row, sourceRowNumber = null) {
   if (!Array.isArray(row) || row.length < EXECUTION_LEDGER_HEADERS.length) return null;
 
   const [runId, projectId, employeeId, routine, executionStatus, artifact, , timestamp] = row;
@@ -44,6 +45,7 @@ export function executionRowToTask(row) {
   return {
     taskId: `workflow:${runId}:${employeeId}`,
     runId,
+    sourceRowNumber,
     executionStatus,
     timestamp: timestamp || "",
     assignedBy: "Email intake workflow",
@@ -72,6 +74,6 @@ export function executionLedgerToTasks(matrix) {
   if (!Array.isArray(matrix) || matrix.length < 2 || !Array.isArray(matrix[0])) return [];
   const header = matrix[0].slice(0, EXECUTION_LEDGER_HEADERS.length);
   if (JSON.stringify(header) !== JSON.stringify(EXECUTION_LEDGER_HEADERS)) return [];
-  return matrix.slice(1).map(executionRowToTask).filter(Boolean);
+  return matrix.slice(1).map((row,index)=>executionRowToTask(row,index+2)).filter(Boolean);
 }
 
